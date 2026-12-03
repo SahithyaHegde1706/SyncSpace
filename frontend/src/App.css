@@ -1,0 +1,44 @@
+#root {
+  min-height: 100vh;
+}
+
+.welcome {
+  display: grid;
+  min-height: 100vh;
+  place-content: center;
+  justify-items: center;
+  padding: 2rem;
+  text-align: center;
+}
+
+.eyebrow {
+  margin: 0 0 1rem;
+  color: #52667d;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0;
+  color: #172b4d;
+  font-size: clamp(3rem, 9vw, 5.5rem);
+  letter-spacing: -0.065em;
+  line-height: 1;
+}
+
+.tagline {
+  margin: 1.25rem 0 0;
+  color: #345b89;
+  font-size: clamp(1rem, 3vw, 1.35rem);
+  font-weight: 600;
+}
+
+.description {
+  max-width: 36rem;
+  margin: 1rem 0 0;
+  color: #52667d;
+  font-size: 1rem;
+  line-height: 1.7;
+}
