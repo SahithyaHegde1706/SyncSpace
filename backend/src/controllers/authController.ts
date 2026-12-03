@@ -36,6 +36,17 @@ interface LoginResponse {
   }
 }
 
+interface CurrentUserResponse {
+  success: true
+  user: {
+    id: string
+    name: string
+    email: string
+    avatar: string | null
+    bio: string | null
+  }
+}
+
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export const signup: RequestHandler<
@@ -162,5 +173,38 @@ export const login: RequestHandler<
   } catch (error) {
     console.error('Login failed:', error)
     response.status(500).json({ success: false, message: 'Unable to log in right now.' })
+  }
+}
+
+export const getCurrentUser: RequestHandler<
+  ParamsDictionary,
+  CurrentUserResponse | ErrorResponse
+> = async (request, response) => {
+  const authenticatedUser = request.auth
+  if (!authenticatedUser) {
+    response.status(401).json({ success: false, message: 'Authentication is required.' })
+    return
+  }
+
+  try {
+    const user = await User.findById(authenticatedUser.userId).select('name email avatar bio')
+    if (!user) {
+      response.status(401).json({ success: false, message: 'Authenticated user was not found.' })
+      return
+    }
+
+    response.status(200).json({
+      success: true,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        avatar: user.avatar ?? null,
+        bio: user.bio ?? null,
+      },
+    })
+  } catch (error) {
+    console.error('Authenticated user lookup failed:', error)
+    response.status(500).json({ success: false, message: 'Unable to retrieve the current user.' })
   }
 }
