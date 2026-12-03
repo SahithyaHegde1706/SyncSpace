@@ -1,0 +1,13 @@
+# Dependencies and generated output
+node_modules/
+dist/
+
+# Secrets and local environment overrides
+.env
+.env.*
+!.env.example
+
+# Local logs and OS files
+npm-debug.log*
+.DS_Store
+Thumbs.db

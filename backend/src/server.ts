@@ -1,8 +1,22 @@
 import 'dotenv/config'
 import app from './app.js'
+import { connectDatabase } from './config/database.js'
 
-const port = Number.parseInt(process.env.PORT ?? '5000', 10)
+const parsedPort = Number.parseInt(process.env.PORT ?? '5000', 10)
+const port = Number.isNaN(parsedPort) ? 5000 : parsedPort
 
-app.listen(port, () => {
-  console.log(`SyncSpace API listening on port ${port}`)
-})
+async function startServer(): Promise<void> {
+  try {
+    await connectDatabase()
+
+    app.listen(port, () => {
+      console.log(`SyncSpace API listening on port ${port}`)
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error(`Failed to start SyncSpace API: ${message}`)
+    process.exit(1)
+  }
+}
+
+void startServer()
