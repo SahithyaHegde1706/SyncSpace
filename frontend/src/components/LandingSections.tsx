@@ -1,4 +1,5 @@
 import { SyncSpaceLogo } from './SyncSpaceLogo'
+import { BackendStatus } from './BackendStatus'
 import type { AuthModalIntent } from './Navbar'
 
 interface LandingSectionsProps {
@@ -220,9 +221,12 @@ export function LandingSections({ onOpenModal }: LandingSectionsProps) {
               Collaborate. Learn. Build Together.
             </span>
           </div>
-          <p className="text-xs text-[#637267]">
-            © {new Date().getFullYear()} SyncSpace. All rights reserved.
-          </p>
+          <div className="flex flex-col items-center gap-3 sm:flex-row sm:gap-6">
+            <BackendStatus />
+            <p className="text-xs text-[#637267]">
+              © {new Date().getFullYear()} SyncSpace. All rights reserved.
+            </p>
+          </div>
         </div>
       </footer>
     </>
