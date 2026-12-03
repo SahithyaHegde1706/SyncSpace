@@ -1,5 +1,6 @@
 import cors from 'cors'
-import express from 'express'
+import express, { type ErrorRequestHandler } from 'express'
+import authRoutes from './routes/authRoutes.js'
 
 const app = express()
 
@@ -7,6 +8,7 @@ const frontendOrigin = process.env.FRONTEND_URL ?? 'http://localhost:5173'
 
 app.use(cors({ origin: frontendOrigin }))
 app.use(express.json())
+app.use('/api/auth', authRoutes)
 
 app.get('/api/health', (_request, response) => {
   response.status(200).json({
@@ -14,5 +16,24 @@ app.get('/api/health', (_request, response) => {
     message: 'SyncSpace API is running',
   })
 })
+
+const handleApiError: ErrorRequestHandler = (error, _request, response, _next) => {
+  void _next
+
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'type' in error &&
+    error.type === 'entity.parse.failed'
+  ) {
+    response.status(400).json({ success: false, message: 'Request body must contain valid JSON.' })
+    return
+  }
+
+  console.error('Unhandled API error:', error)
+  response.status(500).json({ success: false, message: 'An unexpected server error occurred.' })
+}
+
+app.use(handleApiError)
 
 export default app
