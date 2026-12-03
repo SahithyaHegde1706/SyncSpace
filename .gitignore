@@ -1,0 +1,18 @@
+﻿# Dependencies
+node_modules/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Build output
+build/
+dist/
+out/
+coverage/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
