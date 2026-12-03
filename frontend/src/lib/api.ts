@@ -72,3 +72,47 @@ export interface HealthResponse {
 export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return apiRequest<HealthResponse>('/health', { signal })
 }
+
+export interface AuthUser {
+  id: string
+  name: string
+  email: string
+}
+
+export interface SignupRequest {
+  name: string
+  email: string
+  password: string
+}
+
+export interface LoginRequest {
+  email: string
+  password: string
+}
+
+export interface SignupResponse {
+  success: true
+  message: string
+  user: AuthUser
+}
+
+export interface LoginResponse {
+  success: true
+  message: string
+  token: string
+  user: AuthUser
+}
+
+export function signup(input: SignupRequest): Promise<SignupResponse> {
+  return apiRequest<SignupResponse>('/auth/signup', {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function login(input: LoginRequest): Promise<LoginResponse> {
+  return apiRequest<LoginResponse>('/auth/login', {
+    method: 'POST',
+    body: input,
+  })
+}
