@@ -1,5 +1,7 @@
 import type { RequestHandler } from 'express'
 import type { ParamsDictionary } from 'express-serve-static-core'
+import bcrypt from 'bcryptjs'
+import jwt, { type SignOptions } from 'jsonwebtoken'
 import User from '../models/User.js'
 
 interface SignupBody {
@@ -21,6 +23,17 @@ interface SignupResponse {
 interface ErrorResponse {
   success: false
   message: string
+}
+
+interface LoginResponse {
+  success: true
+  message: string
+  token: string
+  user: {
+    id: string
+    name: string
+    email: string
+  }
 }
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -92,5 +105,62 @@ export const signup: RequestHandler<
 
     console.error('Signup failed:', error)
     response.status(500).json({ success: false, message: 'Unable to create account right now.' })
+  }
+}
+
+export const login: RequestHandler<
+  ParamsDictionary,
+  LoginResponse | ErrorResponse,
+  Pick<SignupBody, 'email' | 'password'>
+> = async (request, response) => {
+  const { email, password } = request.body ?? {}
+
+  if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
+    response.status(400).json({ success: false, message: 'Email and password are required.' })
+    return
+  }
+
+  const normalizedEmail = email.trim().toLowerCase()
+
+  if (!emailPattern.test(normalizedEmail)) {
+    response.status(400).json({ success: false, message: 'Enter a valid email address.' })
+    return
+  }
+
+  const secret = process.env.JWT_SECRET
+  if (!secret) {
+    console.error('JWT_SECRET is not configured; login cannot issue tokens.')
+    response.status(500).json({ success: false, message: 'Authentication service is not configured.' })
+    return
+  }
+
+  try {
+    const user = await User.findOne({ email: normalizedEmail }).select('+password')
+
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+      response.status(401).json({ success: false, message: 'Invalid email or password.' })
+      return
+    }
+
+    const configuredExpiration = process.env.JWT_EXPIRES_IN ?? '1d'
+    const expiresIn = configuredExpiration as SignOptions['expiresIn']
+    const token = jwt.sign({ userId: user.id }, secret, {
+      algorithm: 'HS256',
+      expiresIn,
+    })
+
+    response.status(200).json({
+      success: true,
+      message: 'Login successful',
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+      },
+    })
+  } catch (error) {
+    console.error('Login failed:', error)
+    response.status(500).json({ success: false, message: 'Unable to log in right now.' })
   }
 }
