@@ -14,20 +14,39 @@ export function NotificationBell({ onNavigate }: NotificationBellProps) {
   const knownNotificationIds = useRef(new Set<string>())
 
   useEffect(() => {
-    const controller = new AbortController()
-    void Promise.all([getNotifications(controller.signal), getUnreadNotificationCount(controller.signal)])
-      .then(([notifications, count]) => {
-        if (controller.signal.aborted) return
-        setItems(notifications.notifications)
-        setUnreadCount(count.count)
-        appliedReadIds.current = new Set(notifications.notifications.filter((item) => item.readAt).map((item) => item.id))
-        knownNotificationIds.current = new Set(notifications.notifications.map((item) => item.id))
-      })
-      .catch((caught: unknown) => {
-        if (!controller.signal.aborted && !(caught instanceof ApiError && caught.status === 401)) setError('Notifications are temporarily unavailable.')
-      })
-    return () => controller.abort()
-  }, [])
+    let controller: AbortController | null = null
+    let disposed = false
+    const refresh = () => {
+      controller?.abort()
+      controller = new AbortController()
+      const request = controller
+      void Promise.all([getNotifications(request.signal), getUnreadNotificationCount(request.signal)])
+        .then(([notifications, count]) => {
+          if (disposed || request.signal.aborted) return
+          setItems(notifications.notifications)
+          setUnreadCount(count.count)
+          appliedReadIds.current = new Set(notifications.notifications.filter((item) => item.readAt).map((item) => item.id))
+          knownNotificationIds.current = new Set(notifications.notifications.map((item) => item.id))
+          setError('')
+        })
+        .catch((caught: unknown) => {
+          if (!disposed && !request.signal.aborted && !(caught instanceof ApiError && caught.status === 401)) setError('Notifications are temporarily unavailable.')
+        })
+    }
+    refresh()
+    socket?.on('connect', refresh)
+    const handleAccessRevoked = ({ workspaceId }: { workspaceId: string }) => {
+      setItems((current) => current.filter((item) => !(item.workspace === workspaceId && item.type.startsWith('message:'))))
+      refresh()
+    }
+    socket?.on('workspace:accessRevoked', handleAccessRevoked)
+    return () => {
+      disposed = true
+      controller?.abort()
+      socket?.off('connect', refresh)
+      socket?.off('workspace:accessRevoked', handleAccessRevoked)
+    }
+  }, [socket])
 
   useEffect(() => {
     if (!socket) return
@@ -72,8 +91,9 @@ export function NotificationBell({ onNavigate }: NotificationBellProps) {
   const openNotification = (notification: NotificationSummary) => {
     if (!notification.readAt) void markRead(notification)
     setIsOpen(false)
-    if (notification.project) onNavigate(`/projects/${notification.project}`)
-    else onNavigate(`/workspaces/${notification.workspace}`)
+    const conversationQuery = notification.type.startsWith('message:') ? '?conversation=1' : ''
+    if (notification.project) onNavigate(`/projects/${notification.project}${conversationQuery}`)
+    else onNavigate(`/workspaces/${notification.workspace}${conversationQuery}`)
   }
 
   return (

@@ -30,6 +30,50 @@ export interface RealtimeServerToClientEvents {
   'notification:new': (payload: { notification: unknown }) => void
   'notification:read': (payload: { notificationId: string; readAt: string }) => void
   'notification:readAll': (payload: { readAt: string }) => void
+  'message:new': (payload: { message: RealtimeMessagePayload }) => void
+  'message:updated': (payload: { message: RealtimeMessagePayload }) => void
+  'message:deleted': (payload: MessageDeletedPayload) => void
+  'message:read': (payload: MessageReadPayload) => void
+  'conversation:unreadCountUpdated': (payload: ConversationUnreadCountPayload) => void
+}
+
+export interface RealtimeMessagePayload {
+  id: string
+  workspace: string
+  project: string | null
+  sender: { id: string; name: string; avatar: string | null } | null
+  content: string | null
+  replyTo: string | null
+  attachments: Array<{ url: string | null; fileName: string; mimeType: string; sizeBytes: number }>
+  editedAt: string | null
+  deletedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface MessageDeletedPayload {
+  messageId: string
+  workspaceId: string
+  projectId: string | null
+  deletedAt: string
+}
+
+export interface MessageReadPayload {
+  workspaceId: string
+  projectId: string | null
+  reader: { id: string; name: string; avatar: string | null }
+  lastReadMessage: string
+  lastReadMessageAt: string
+  lastReadAt: string
+}
+
+export interface ConversationUnreadCountPayload {
+  workspaceId: string
+  projectId: string | null
+  unreadCount?: number
+  incrementBy?: number
+  messageId?: string
+  refresh?: boolean
 }
 
 export interface TaskEventPayload {
@@ -46,6 +90,8 @@ export interface RealtimeClientToServerEvents {
   'project:leave': (payload: { projectId: string }) => void
   'typing:start': (payload: { workspaceId: string; projectId?: string }) => void
   'typing:stop': (payload: { workspaceId: string; projectId?: string }) => void
+  'conversation:watch': (payload: { workspaceId: string; projectId?: string }) => void
+  'conversation:unwatch': (payload: { workspaceId: string; projectId?: string }) => void
 }
 
 interface SocketData {
@@ -56,6 +102,7 @@ interface SocketData {
   workspaceIds: Set<string>
   projectWorkspaceIds: Map<string, string>
   typingContexts: Map<string, { workspaceId: string; projectId: string | null }>
+  activeConversations: Set<string>
   lastTypingStartAt: number
 }
 
@@ -65,6 +112,7 @@ export type RealtimeIO = Server<RealtimeClientToServerEvents, RealtimeServerToCl
 const workspaceRoom = (id: string) => `workspace:${id}`
 const projectRoom = (id: string) => `project:${id}`
 const userRoom = (id: string) => `user:${id}`
+const conversationKey = (workspaceId: string, projectId: string | null) => `${workspaceId}:${projectId ?? ''}`
 const objectIdPattern = /^[a-f\d]{24}$/i
 let io: RealtimeIO | null = null
 // Process-local by design; multiple app instances need a Socket.IO adapter and shared presence store.
@@ -100,6 +148,7 @@ function removePresence(socket: RealtimeSocket, workspaceId: string) {
 function leaveWorkspace(socket: RealtimeSocket, id: string) {
   const hasWorkspace = socket.data.workspaceIds.has(id)
   socket.data.workspaceIds.delete(id)
+  for (const key of socket.data.activeConversations) if (key.startsWith(`${id}:`)) socket.data.activeConversations.delete(key)
   socket.leave(workspaceRoom(id))
   if (hasWorkspace) removePresence(socket, id)
   for (const [projectId, workspaceId] of socket.data.projectWorkspaceIds) {
@@ -134,7 +183,7 @@ function handleTyping(socket: RealtimeSocket, action: 'start' | 'stop', input: u
   if (!objectIdPattern.test(workspaceId)) return
   const key = projectId ? `project:${projectId}` : `workspace:${workspaceId}`
   if (action === 'start') {
-    if (socket.data.typingContexts.has(key) || socket.data.typingContexts.size >= 10) return
+    if (!socket.data.typingContexts.has(key) && socket.data.typingContexts.size >= 10) return
     if (Date.now() - socket.data.lastTypingStartAt < 900) return
     socket.data.lastTypingStartAt = Date.now()
   }
@@ -146,7 +195,6 @@ function handleTyping(socket: RealtimeSocket, action: 'start' | 'stop', input: u
     }
     const context = { workspaceId, projectId }
     if (action === 'start') {
-      if (socket.data.typingContexts.has(key)) return
       socket.data.typingContexts.set(key, context)
       const room = projectId ? projectRoom(projectId) : workspaceRoom(workspaceId)
       socket.to(room).emit('typing:start', { ...context, userId: socket.data.userId, name: socket.data.name })
@@ -190,6 +238,7 @@ export function initializeSocketServer(httpServer: HttpServer): RealtimeIO {
       typed.data.workspaceIds = new Set()
       typed.data.projectWorkspaceIds = new Map()
       typed.data.typingContexts = new Map()
+      typed.data.activeConversations = new Set()
       typed.data.lastTypingStartAt = 0
       next()
     } catch {
@@ -235,9 +284,31 @@ export function initializeSocketServer(httpServer: HttpServer): RealtimeIO {
 
     socket.on('project:leave', (payload) => {
       if (!payload?.projectId) return
+      const workspaceId = socket.data.projectWorkspaceIds.get(payload.projectId)
       socket.leave(projectRoom(payload.projectId))
       socket.data.projectWorkspaceIds.delete(payload.projectId)
+      if (workspaceId) socket.data.activeConversations.delete(conversationKey(workspaceId, payload.projectId))
       for (const [key, context] of socket.data.typingContexts) if (context.projectId === payload.projectId) emitTypingStop(socket, key, context)
+    })
+
+    socket.on('conversation:watch', (payload) => {
+      void (async () => {
+        if (!payload || typeof payload.workspaceId !== 'string' || !objectIdPattern.test(payload.workspaceId)
+          || (payload.projectId !== undefined && (typeof payload.projectId !== 'string' || !objectIdPattern.test(payload.projectId)))) return
+        const access = await getWorkspaceAccess(payload.workspaceId, socket.data.userId)
+        if (!access.role) return fail(socket)
+        if (payload.projectId) {
+          const project = await Project.findById(payload.projectId).select('_id workspace').lean()
+          if (!project || project.workspace.toString() !== payload.workspaceId) return fail(socket)
+        }
+        socket.data.activeConversations.add(conversationKey(payload.workspaceId, payload.projectId ?? null))
+      })().catch(() => fail(socket, undefined, 'Unable to watch this conversation.'))
+    })
+
+    socket.on('conversation:unwatch', (payload) => {
+      if (!payload || typeof payload.workspaceId !== 'string' || !objectIdPattern.test(payload.workspaceId)
+        || (payload.projectId !== undefined && (typeof payload.projectId !== 'string' || !objectIdPattern.test(payload.projectId)))) return
+      socket.data.activeConversations.delete(conversationKey(payload.workspaceId, payload.projectId ?? null))
     })
 
     socket.on('typing:start', (payload) => handleTyping(socket, 'start', payload))
@@ -301,6 +372,47 @@ export function publishUserEvent(userId: string, event: 'notification:new' | 'no
   if (event === 'notification:new' && payload.notification !== undefined) target.emit(event, { notification: payload.notification })
   else if (event === 'notification:read' && payload.notificationId && payload.readAt) target.emit(event, { notificationId: payload.notificationId, readAt: payload.readAt })
   else if (event === 'notification:readAll' && payload.readAt) target.emit(event, { readAt: payload.readAt })
+}
+
+export function publishMessageEvent(event: 'message:new' | 'message:updated', payload: RealtimeMessagePayload): void {
+  const room = payload.project ? projectRoom(payload.project) : workspaceRoom(payload.workspace)
+  io?.to(room).emit(event, { message: payload })
+}
+
+export function publishMessageDeleted(payload: MessageDeletedPayload): void {
+  const room = payload.projectId ? projectRoom(payload.projectId) : workspaceRoom(payload.workspaceId)
+  io?.to(room).emit('message:deleted', payload)
+}
+
+export function publishMessageRead(payload: MessageReadPayload): void {
+  const room = payload.projectId ? projectRoom(payload.projectId) : workspaceRoom(payload.workspaceId)
+  io?.to(room).emit('message:read', payload)
+}
+
+export function getActiveConversationUserIds(workspaceId: string, projectId: string | null): string[] {
+  if (!io) return []
+  const key = conversationKey(workspaceId, projectId)
+  const activeUserIds = new Set<string>()
+  for (const rawSocket of io.sockets.sockets.values()) {
+    const socket = rawSocket as RealtimeSocket
+    if (socket.data.activeConversations.has(key)) activeUserIds.add(socket.data.userId)
+  }
+  return [...activeUserIds]
+}
+
+export function publishUnreadCount(userId: string, payload: ConversationUnreadCountPayload): void {
+  io?.to(userRoom(userId)).emit('conversation:unreadCountUpdated', payload)
+}
+
+export function publishUnreadMessageIncrement(userIds: string[], senderId: string, workspaceId: string, projectId: string | null, messageId: string): void {
+  for (const userId of new Set(userIds)) {
+    if (userId === senderId) continue
+    publishUnreadCount(userId, { workspaceId, projectId, incrementBy: 1, messageId })
+  }
+}
+
+export function publishUnreadCountRefresh(userIds: string[], workspaceId: string, projectId: string | null): void {
+  for (const userId of new Set(userIds)) publishUnreadCount(userId, { workspaceId, projectId, refresh: true })
 }
 
 export function publishWorkspaceCreatedToUser(userId: string, workspace: unknown): void {

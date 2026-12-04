@@ -1,5 +1,7 @@
 import { Types } from 'mongoose'
 import Activity, { type ActivityDocument, type ActivityType } from '../models/Activity.js'
+import Project from '../models/Project.js'
+import Workspace from '../models/Workspace.js'
 import { publishUserEvent } from '../realtime/socketServer.js'
 
 interface RecordActivityInput {
@@ -33,6 +35,11 @@ export async function recordActivity(input: RecordActivityInput): Promise<void> 
   await Promise.all(recipients.map(async (recipientId) => {
     const eventKey = `${input.type}:${input.sourceId}:${recipientId}`
     try {
+      if (input.type === 'message:received' || input.type === 'message:reply') {
+        const isMember = await Workspace.exists({ _id: input.workspaceId, 'members.user': recipientId })
+        if (!isMember) return
+        if (input.projectId && !await Project.exists({ _id: input.projectId, workspace: input.workspaceId })) return
+      }
       const activity = await Activity.create({
         recipient: new Types.ObjectId(recipientId),
         actor: new Types.ObjectId(input.actorId),

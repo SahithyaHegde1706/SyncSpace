@@ -102,19 +102,16 @@ export function WorkspaceLayout({
       </aside>
 
       <div className="min-w-0">
-        <header className="flex items-center justify-between border-b border-[#e1e6dc] bg-[#fbfaf5]/80 px-4 py-4 sm:px-7 lg:hidden">
-          <button type="button" onClick={() => onNavigate('/dashboard')} className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#005b32]">
+        <header className="flex items-center justify-between border-b border-[#e1e6dc] bg-[#fbfaf5]/80 px-4 py-4 sm:px-7 lg:justify-end lg:bg-[#fbfaf5]/75 lg:py-3">
+          <button type="button" onClick={() => onNavigate('/dashboard')} className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#005b32] lg:hidden">
             <SyncSpaceLogo />
           </button>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => onNavigate('/profile')} className="rounded-full border border-[#dde3d8] bg-white px-3 py-2 text-xs font-medium text-[#506153]">Profile</button>
+          <div className="ml-auto flex items-center gap-2 lg:gap-4">
+            <span className="hidden items-center gap-2 text-xs text-[#819082] lg:flex" title={connectionError || (isConnected ? 'Real-time connection is active.' : 'Waiting for real-time connection.')}><span className={`h-2 w-2 rounded-full ${isConnected ? 'bg-[#4f9862]' : 'bg-[#c5a76c]'}`} />{isConnected ? 'Live' : 'Reconnecting'}</span>
+            <button type="button" onClick={() => onNavigate('/profile')} className="rounded-full border border-[#dde3d8] bg-white px-3 py-2 text-xs font-medium text-[#506153] lg:hidden">Profile</button>
             <NotificationBell onNavigate={onNavigate} />
-            <button type="button" onClick={onLogout} className="rounded-full bg-[#005b32] px-3 py-2 text-xs font-medium text-white">Sign out</button>
+            <button type="button" onClick={onLogout} className="rounded-full bg-[#005b32] px-3 py-2 text-xs font-medium text-white lg:hidden">Sign out</button>
           </div>
-        </header>
-        <header className="hidden items-center justify-end gap-4 border-b border-[#e1e6dc] bg-[#fbfaf5]/75 px-7 py-3 lg:flex">
-          <span className="flex items-center gap-2 text-xs text-[#819082]" title={connectionError || (isConnected ? 'Real-time connection is active.' : 'Waiting for real-time connection.')}><span className={`h-2 w-2 rounded-full ${isConnected ? 'bg-[#4f9862]' : 'bg-[#c5a76c]'}`} />{isConnected ? 'Live' : 'Reconnecting'}</span>
-          <NotificationBell onNavigate={onNavigate} />
         </header>
         <main className="mx-auto w-full max-w-[1320px] px-4 py-7 sm:px-7 sm:py-9 xl:px-10">
           {children}

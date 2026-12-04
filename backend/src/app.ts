@@ -1,7 +1,9 @@
 import cors from 'cors'
 import express, { type ErrorRequestHandler } from 'express'
 import authRoutes from './routes/authRoutes.js'
+import conversationRoutes from './routes/conversationRoutes.js'
 import notificationRoutes from './routes/notificationRoutes.js'
+import messageRoutes from './routes/messageRoutes.js'
 import projectRoutes from './routes/projectRoutes.js'
 import taskRoutes from './routes/taskRoutes.js'
 import workspaceRoutes from './routes/workspaceRoutes.js'
@@ -14,6 +16,8 @@ app.use(cors({ origin: frontendOrigin }))
 app.use(express.json())
 app.use('/api/auth', authRoutes)
 app.use('/api/notifications', notificationRoutes)
+app.use('/api/conversations', conversationRoutes)
+app.use('/api/messages', messageRoutes)
 app.use('/api/workspaces', workspaceRoutes)
 app.use('/api/projects', projectRoutes)
 app.use('/api/tasks', taskRoutes)

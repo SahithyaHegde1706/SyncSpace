@@ -27,22 +27,25 @@ function RouteRedirect({ to, navigate }: { to: string; navigate: (path: string, 
 
 function App() {
   const { isAuthenticated, isLoading, logout } = useAuth()
-  const [pathname, setPathname] = useState(() => window.location.pathname)
+  const [location, setLocation] = useState(() => ({ pathname: window.location.pathname, search: window.location.search }))
 
   useEffect(() => {
-    const syncPathname = () => setPathname(window.location.pathname)
-    window.addEventListener('popstate', syncPathname)
-    return () => window.removeEventListener('popstate', syncPathname)
+    const syncLocation = () => setLocation({ pathname: window.location.pathname, search: window.location.search })
+    window.addEventListener('popstate', syncLocation)
+    return () => window.removeEventListener('popstate', syncLocation)
   }, [])
 
   const navigate = useCallback((path: string, replace = false) => {
-    if (replace) window.history.replaceState(null, '', path)
-    else if (window.location.pathname !== path) window.history.pushState(null, '', path)
-    setPathname(path)
+    const nextLocation = new URL(path, window.location.origin)
+    const nextPath = `${nextLocation.pathname}${nextLocation.search}${nextLocation.hash}`
+    if (replace) window.history.replaceState(null, '', nextPath)
+    else if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextPath) window.history.pushState(null, '', nextPath)
+    setLocation({ pathname: nextLocation.pathname, search: nextLocation.search })
     window.scrollTo(0, 0)
   }, [])
 
-  const route = pathname.replace(/\/+$/, '') || '/'
+  const route = location.pathname.replace(/\/+$/, '') || '/'
+  const openConversation = new URLSearchParams(location.search).get('conversation') === '1'
   const workspaceMatch = route.match(/^\/workspaces\/([^/]+)$/)
   const projectMatch = route.match(/^\/projects\/([^/]+)$/)
 
@@ -51,8 +54,8 @@ function App() {
     if (!isAuthenticated) return <RouteRedirect to="/login" navigate={navigate} />
     if (route === '/profile') return <ProfilePage onNavigate={navigate} />
     const onLogout = () => { logout(); navigate('/login', true) }
-    if (workspaceMatch) return <WorkspacePage key={workspaceMatch[1]} workspaceId={decodeURIComponent(workspaceMatch[1])} onLogout={onLogout} onNavigate={navigate} />
-    if (projectMatch) return <ProjectPage key={projectMatch[1]} projectId={decodeURIComponent(projectMatch[1])} onLogout={onLogout} onNavigate={navigate} />
+    if (workspaceMatch) return <WorkspacePage key={`${workspaceMatch[1]}:${openConversation}`} workspaceId={decodeURIComponent(workspaceMatch[1])} openConversation={openConversation} onLogout={onLogout} onNavigate={navigate} />
+    if (projectMatch) return <ProjectPage key={`${projectMatch[1]}:${openConversation}`} projectId={decodeURIComponent(projectMatch[1])} openConversation={openConversation} onLogout={onLogout} onNavigate={navigate} />
     return <DashboardPage onLogout={onLogout} onNavigate={navigate} />
   }
 

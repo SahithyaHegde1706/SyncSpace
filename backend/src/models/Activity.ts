@@ -10,6 +10,8 @@ export type ActivityType =
   | 'workspace-invitation-accepted'
   | 'workspace-member-added'
   | 'workspace-role-changed'
+  | 'message:received'
+  | 'message:reply'
 
 export interface ActivityFields {
   recipient: Types.ObjectId
@@ -36,7 +38,7 @@ const activitySchema = new Schema<ActivityFields>(
     task: { type: Schema.Types.ObjectId, ref: 'Task' },
     type: {
       type: String,
-      enum: ['task-created', 'task-assigned', 'task-status-changed', 'task-updated', 'project-created', 'project-updated', 'workspace-invitation-accepted', 'workspace-member-added', 'workspace-role-changed'],
+      enum: ['task-created', 'task-assigned', 'task-status-changed', 'task-updated', 'project-created', 'project-updated', 'workspace-invitation-accepted', 'workspace-member-added', 'workspace-role-changed', 'message:received', 'message:reply'],
       required: true,
     },
     message: { type: String, required: true, trim: true, maxlength: 220 },

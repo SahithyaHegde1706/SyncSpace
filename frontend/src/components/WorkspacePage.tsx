@@ -14,10 +14,13 @@ import {
 } from '../lib/api'
 import { useAuth } from '../contexts/useAuth'
 import { WorkspaceLayout } from './WorkspaceLayout'
+import { ChatPanel } from './ChatPanel'
 import { useWorkspaceRoom } from '../realtime/useRooms'
+import { useConversationUnreadCounts } from '../realtime/useConversationUnreadCounts'
 
 interface WorkspacePageProps {
   workspaceId: string
+  openConversation?: boolean
   onLogout: () => void
   onNavigate: (path: string) => void
 }
@@ -50,9 +53,10 @@ function MemberAvatar({ member, isOnline }: { member: WorkspaceMemberSummary; is
   )
 }
 
-export function WorkspacePage({ workspaceId, onLogout, onNavigate }: WorkspacePageProps) {
+export function WorkspacePage({ workspaceId, openConversation = false, onLogout, onNavigate }: WorkspacePageProps) {
   const { user, logout } = useAuth()
   const { socket, isConnected } = useWorkspaceRoom(workspaceId)
+  const { countFor, setCountFor } = useConversationUnreadCounts()
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null)
   const [members, setMembers] = useState<WorkspaceMemberSummary[]>([])
   const [projects, setProjects] = useState<ProjectSummary[]>([])
@@ -60,6 +64,7 @@ export function WorkspacePage({ workspaceId, onLogout, onNavigate }: WorkspacePa
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
   const [isCreating, setIsCreating] = useState(false)
+  const [showConversation, setShowConversation] = useState(openConversation)
   const [isSaving, setIsSaving] = useState(false)
   const [formError, setFormError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
@@ -225,6 +230,19 @@ export function WorkspacePage({ workspaceId, onLogout, onNavigate }: WorkspacePa
             <button type="button" onClick={() => onNavigate('/dashboard')} className="hover:text-[#005b32]">Overview</button>
             <span aria-hidden="true">/</span><span className="font-medium text-[#58705c]">{workspace.name}</span>
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-full border border-[#e1e7dc] bg-[#fffefa] p-1">
+              <button type="button" aria-pressed={!showConversation} onClick={() => setShowConversation(false)} className={`rounded-full px-4 py-2 text-xs font-semibold transition ${!showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>Overview &amp; projects</button>
+              <button type="button" aria-pressed={showConversation} onClick={() => setShowConversation(true)} className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>
+                Conversation
+                {countFor(workspace.id) > 0 && <span className="rounded-full bg-[#005b32] px-1.5 py-0.5 text-[9px] font-bold text-white">{countFor(workspace.id) > 99 ? '99+' : countFor(workspace.id)}</span>}
+              </button>
+            </div>
+            {showConversation && <button type="button" onClick={() => setShowConversation(false)} className="text-xs font-medium text-[#5d765f] hover:text-[#005b32]">Back to projects</button>}
+          </div>
+          {showConversation ? (
+            <ChatPanel workspaceId={workspace.id} conversationName="General conversation" contextName={workspace.name} memberCount={members.length} memberUserIds={members.flatMap((member) => member.user?.id ? [member.user.id] : [])} onlineUserIds={onlineUserIds} onUnauthorized={() => { logout(); onNavigate('/login') }} onUnreadCountChange={(count) => setCountFor(workspace.id, null, count)} />
+          ) : <>
           <section className="rounded-[1.8rem] border border-[#e1e7dc] bg-[#fffefa] p-6 shadow-[0_16px_48px_rgba(35,55,39,0.045)] sm:p-9">
             <div className="flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
               <div className="min-w-0 flex-1">
@@ -269,7 +287,10 @@ export function WorkspacePage({ workspaceId, onLogout, onNavigate }: WorkspacePa
                   <button key={project.id} type="button" onClick={() => onNavigate(`/projects/${project.id}`)} className="group rounded-2xl border border-[#e1e7dc] bg-[#fffefa] p-5 text-left shadow-[0_8px_28px_rgba(35,55,39,0.025)] transition hover:-translate-y-0.5 hover:border-[#c4d5c4] hover:shadow-[0_14px_34px_rgba(35,55,39,0.07)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#005b32]">
                     <div className="flex items-start justify-between gap-3">
                       <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#edf2e9] text-[#55765b]" aria-hidden="true">▦</span>
-                      <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold capitalize ${statusClass(project.status)}`}>{project.status.replace('-', ' ')}</span>
+                      <span className="flex items-center gap-2">
+                        {countFor(workspace.id, project.id) > 0 && <span className="rounded-full bg-[#005b32] px-2 py-1 text-[9px] font-bold text-white">{countFor(workspace.id, project.id)} unread</span>}
+                        <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold capitalize ${statusClass(project.status)}`}>{project.status.replace('-', ' ')}</span>
+                      </span>
                     </div>
                     <h3 className="mt-4 line-clamp-1 font-display text-lg font-semibold tracking-[-0.02em] group-hover:text-[#005b32]">{project.name}</h3>
                     <p className="mt-1.5 line-clamp-2 min-h-10 text-sm leading-5 text-[#788579]">{project.description || 'No project description added.'}</p>
@@ -307,6 +328,7 @@ export function WorkspacePage({ workspaceId, onLogout, onNavigate }: WorkspacePa
               ))}
             </div>
           </section>
+          </>}
         </div>
       ) : null}
 

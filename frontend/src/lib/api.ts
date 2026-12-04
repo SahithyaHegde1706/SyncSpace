@@ -340,6 +340,204 @@ export interface NotificationsResponse {
   notifications: NotificationSummary[]
 }
 
+export interface MessageAttachmentSummary {
+  url: string | null
+  fileName: string
+  mimeType: string
+  sizeBytes: number
+}
+
+export interface UploadedAttachmentSummary extends MessageAttachmentSummary {
+  id: string
+}
+
+export interface AttachmentUploadResponse {
+  success: true
+  attachment: UploadedAttachmentSummary
+}
+
+export interface MessageSummary {
+  id: string
+  workspace: string
+  project: string | null
+  sender: { id: string; name: string; avatar: string | null } | null
+  content: string | null
+  replyTo: string | null
+  attachments: MessageAttachmentSummary[]
+  editedAt: string | null
+  deletedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface MessageListResponse {
+  success: true
+  messages: MessageSummary[]
+  pagination: { limit: number; hasMore: boolean; nextCursor: string | null }
+}
+
+export interface MessageResponse {
+  success: true
+  message: MessageSummary
+}
+
+export interface MessageDeleteEvent {
+  messageId: string
+  workspaceId: string
+  projectId: string | null
+  deletedAt: string
+}
+
+export interface ConversationReader {
+  id: string
+  name: string
+  avatar: string | null
+  lastReadMessage: string
+  lastReadMessageAt: string
+  lastReadAt: string
+}
+
+export interface ConversationReadersResponse {
+  success: true
+  readers: ConversationReader[]
+}
+
+export interface ConversationReadResponse {
+  success: true
+  readState: {
+    reader: { id: string; name: string; avatar: string | null }
+    lastReadMessage: string
+    lastReadMessageAt: string
+    lastReadAt: string
+  }
+  unreadCount: number
+}
+
+export interface ConversationUnreadCount {
+  workspaceId: string
+  projectId: string | null
+  unreadCount: number
+}
+
+export interface ConversationUnreadCountsResponse {
+  success: true
+  counts: ConversationUnreadCount[]
+}
+
+export interface MessagePageOptions {
+  limit?: number
+  before?: string
+}
+
+function messageQuery(options: MessagePageOptions): string {
+  const query = new URLSearchParams()
+  if (options.limit !== undefined) query.set('limit', String(options.limit))
+  if (options.before) query.set('before', options.before)
+  return query.size ? `?${query.toString()}` : ''
+}
+
+export function getWorkspaceMessages(workspaceId: string, options: MessagePageOptions = {}, signal?: AbortSignal): Promise<MessageListResponse> {
+  return authenticatedApiRequest<MessageListResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/messages${messageQuery(options)}`, { signal })
+}
+
+export function getProjectMessages(projectId: string, options: MessagePageOptions = {}, signal?: AbortSignal): Promise<MessageListResponse> {
+  return authenticatedApiRequest<MessageListResponse>(`/projects/${encodeURIComponent(projectId)}/messages${messageQuery(options)}`, { signal })
+}
+
+export function sendWorkspaceMessage(workspaceId: string, input: { content?: string; attachmentIds?: string[]; replyTo?: string }): Promise<MessageResponse> {
+  return authenticatedApiRequest<MessageResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/messages`, { method: 'POST', body: input })
+}
+
+export function sendProjectMessage(projectId: string, input: { content?: string; attachmentIds?: string[]; replyTo?: string }): Promise<MessageResponse> {
+  return authenticatedApiRequest<MessageResponse>(`/projects/${encodeURIComponent(projectId)}/messages`, { method: 'POST', body: input })
+}
+
+export function uploadConversationAttachment(
+  workspaceId: string,
+  projectId: string | undefined,
+  file: File,
+  onProgress: (percentage: number) => void,
+): Promise<AttachmentUploadResponse> {
+  let token: string | null
+  try {
+    token = window.sessionStorage.getItem(AUTH_SESSION_TOKEN_KEY)
+  } catch {
+    token = null
+  }
+  if (!token) return Promise.reject(new ApiError('Please sign in to continue.', 401))
+
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''
+  const url = `${API_BASE_URL}/workspaces/${encodeURIComponent(workspaceId)}/attachments${query}`
+  const data = new FormData()
+  data.append('file', file, file.name)
+
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    request.open('POST', url)
+    request.setRequestHeader('Authorization', `Bearer ${token}`)
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100))
+    }
+    request.onerror = () => reject(new ApiError('Unable to reach the SyncSpace API. Check your connection and try again.'))
+    request.onload = () => {
+      let payload: unknown
+      try {
+        payload = JSON.parse(request.responseText)
+      } catch {
+        reject(new ApiError('The API returned an invalid response.', request.status))
+        return
+      }
+      if (request.status < 200 || request.status >= 300) {
+        const message = typeof payload === 'object' && payload !== null && 'message' in payload && typeof payload.message === 'string'
+          ? payload.message
+          : `API request failed with status ${request.status}.`
+        reject(new ApiError(message, request.status))
+        return
+      }
+      onProgress(100)
+      resolve(payload as AttachmentUploadResponse)
+    }
+    request.send(data)
+  })
+}
+
+export function deletePendingConversationAttachment(workspaceId: string, attachmentId: string, projectId?: string): Promise<{ success: true; message: string }> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''
+  return authenticatedApiRequest(`/workspaces/${encodeURIComponent(workspaceId)}/attachments/${encodeURIComponent(attachmentId)}${query}`, { method: 'DELETE' })
+}
+
+export function updateMessage(messageId: string, content: string): Promise<MessageResponse> {
+  return authenticatedApiRequest<MessageResponse>(`/messages/${encodeURIComponent(messageId)}`, { method: 'PATCH', body: { content } })
+}
+
+export function deleteMessage(messageId: string): Promise<MessageResponse> {
+  return authenticatedApiRequest<MessageResponse>(`/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' })
+}
+
+export function markWorkspaceConversationRead(workspaceId: string, messageId: string): Promise<ConversationReadResponse> {
+  return authenticatedApiRequest<ConversationReadResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/messages/read`, { method: 'POST', body: { messageId } })
+}
+
+export function markProjectConversationRead(projectId: string, messageId: string): Promise<ConversationReadResponse> {
+  return authenticatedApiRequest<ConversationReadResponse>(`/projects/${encodeURIComponent(projectId)}/messages/read`, { method: 'POST', body: { messageId } })
+}
+
+export function getWorkspaceConversationReaders(workspaceId: string, signal?: AbortSignal): Promise<ConversationReadersResponse> {
+  return authenticatedApiRequest<ConversationReadersResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/messages/readers`, { signal })
+}
+
+export function getProjectConversationReaders(projectId: string, signal?: AbortSignal): Promise<ConversationReadersResponse> {
+  return authenticatedApiRequest<ConversationReadersResponse>(`/projects/${encodeURIComponent(projectId)}/messages/readers`, { signal })
+}
+
+export function getMessageReaders(messageId: string, signal?: AbortSignal): Promise<ConversationReadersResponse> {
+  return authenticatedApiRequest<ConversationReadersResponse>(`/messages/${encodeURIComponent(messageId)}/readers`, { signal })
+}
+
+export function getConversationUnreadCounts(signal?: AbortSignal): Promise<ConversationUnreadCountsResponse> {
+  return authenticatedApiRequest<ConversationUnreadCountsResponse>('/conversations/unread-counts', { signal })
+}
+
 export function getWorkspaces(signal?: AbortSignal): Promise<WorkspaceListResponse> {
   return authenticatedApiRequest<WorkspaceListResponse>('/workspaces', { signal })
 }

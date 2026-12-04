@@ -1,4 +1,4 @@
-import type { NotificationSummary, ProjectSummary, TaskSummary, WorkspaceSummary } from '../lib/api'
+import type { MessageSummary, NotificationSummary, ProjectSummary, TaskSummary, WorkspaceSummary } from '../lib/api'
 
 export interface TaskEventPayload {
   task: TaskSummary
@@ -14,6 +14,8 @@ export interface ClientToServerEvents {
   'project:leave': (payload: { projectId: string }) => void
   'typing:start': (payload: { workspaceId: string; projectId?: string }) => void
   'typing:stop': (payload: { workspaceId: string; projectId?: string }) => void
+  'conversation:watch': (payload: { workspaceId: string; projectId?: string }) => void
+  'conversation:unwatch': (payload: { workspaceId: string; projectId?: string }) => void
 }
 
 export interface ServerToClientEvents {
@@ -41,4 +43,23 @@ export interface ServerToClientEvents {
   'notification:new': (payload: { notification: NotificationSummary }) => void
   'notification:read': (payload: { notificationId: string; readAt: string }) => void
   'notification:readAll': (payload: { readAt: string }) => void
+  'message:new': (payload: { message: MessageSummary }) => void
+  'message:updated': (payload: { message: MessageSummary }) => void
+  'message:deleted': (payload: { messageId: string; workspaceId: string; projectId: string | null; deletedAt: string }) => void
+  'message:read': (payload: {
+    workspaceId: string
+    projectId: string | null
+    reader: { id: string; name: string; avatar: string | null }
+    lastReadMessage: string
+    lastReadMessageAt: string
+    lastReadAt: string
+  }) => void
+  'conversation:unreadCountUpdated': (payload: {
+    workspaceId: string
+    projectId: string | null
+    unreadCount?: number
+    incrementBy?: number
+    messageId?: string
+    refresh?: boolean
+  }) => void
 }

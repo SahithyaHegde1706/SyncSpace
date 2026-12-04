@@ -9,10 +9,13 @@ import {
 import { useAuth } from '../contexts/useAuth'
 import { WorkspaceLayout } from './WorkspaceLayout'
 import { TaskBoard } from './TaskBoard'
+import { ChatPanel } from './ChatPanel'
 import { useWorkspaceRoom } from '../realtime/useRooms'
+import { useConversationUnreadCounts } from '../realtime/useConversationUnreadCounts'
 
 interface ProjectPageProps {
   projectId: string
+  openConversation?: boolean
   onLogout: () => void
   onNavigate: (path: string) => void
 }
@@ -34,14 +37,16 @@ function statusClass(status: ProjectSummary['status']) {
   return 'bg-[#eaf0f4] text-[#536c82]'
 }
 
-export function ProjectPage({ projectId, onLogout, onNavigate }: ProjectPageProps) {
+export function ProjectPage({ projectId, openConversation = false, onLogout, onNavigate }: ProjectPageProps) {
   const { logout, user } = useAuth()
   const [project, setProject] = useState<ProjectSummary | null>(null)
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([])
+  const [showConversation, setShowConversation] = useState(openConversation)
   const { socket } = useWorkspaceRoom(workspace?.id)
+  const { countFor, setCountFor } = useConversationUnreadCounts()
 
   const handleError = useCallback((caught: unknown) => {
     if (caught instanceof ApiError && caught.status === 401) {
@@ -152,6 +157,17 @@ export function ProjectPage({ projectId, onLogout, onNavigate }: ProjectPageProp
             <span aria-hidden="true">/</span><span className="font-medium text-[#58705c]">{project.name}</span>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-full border border-[#e1e7dc] bg-[#fffefa] p-1">
+              <button type="button" aria-pressed={!showConversation} onClick={() => setShowConversation(false)} className={`rounded-full px-4 py-2 text-xs font-semibold transition ${!showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>Project tasks</button>
+              <button type="button" aria-pressed={showConversation} onClick={() => setShowConversation(true)} className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>
+                Conversation
+                {workspace && countFor(workspace.id, project.id) > 0 && <span className="rounded-full bg-[#005b32] px-1.5 py-0.5 text-[9px] font-bold text-white">{countFor(workspace.id, project.id) > 99 ? '99+' : countFor(workspace.id, project.id)}</span>}
+              </button>
+            </div>
+            {showConversation && <button type="button" onClick={() => setShowConversation(false)} className="text-xs font-medium text-[#5d765f] hover:text-[#005b32]">Back to tasks</button>}
+          </div>
+
           <section className="rounded-[1.8rem] border border-[#e1e7dc] bg-[#fffefa] p-6 shadow-[0_16px_48px_rgba(35,55,39,0.045)] sm:p-9">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-full bg-[#eff3eb] px-2.5 py-1 text-[10px] font-semibold tracking-wide text-[#58765d] uppercase">{workspace.name}</span>
@@ -179,7 +195,11 @@ export function ProjectPage({ projectId, onLogout, onNavigate }: ProjectPageProp
             </div>
           </section>
 
-          <TaskBoard projectId={project.id} workspaceId={workspace.id} members={workspace.members} onlineUserIds={onlineUserIds} onUnauthorized={() => { logout(); onNavigate('/login') }} onAccessRevoked={() => onNavigate('/dashboard')} />
+          {showConversation ? (
+            <ChatPanel projectId={project.id} workspaceId={workspace.id} conversationName={`${project.name} conversation`} contextName={workspace.name} memberCount={workspace.members.length} memberUserIds={workspace.members.flatMap((member) => member.user?.id ? [member.user.id] : [])} onlineUserIds={onlineUserIds} onUnauthorized={() => { logout(); onNavigate('/login') }} onUnreadCountChange={(count) => setCountFor(workspace.id, project.id, count)} />
+          ) : (
+            <TaskBoard projectId={project.id} workspaceId={workspace.id} members={workspace.members} onlineUserIds={onlineUserIds} onUnauthorized={() => { logout(); onNavigate('/login') }} onAccessRevoked={() => onNavigate('/dashboard')} />
+          )}
         </div>
       ) : null}
     </WorkspaceLayout>
