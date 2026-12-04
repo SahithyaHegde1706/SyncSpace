@@ -5,6 +5,8 @@ import { HeroSection } from './components/HeroSection'
 import { LandingSections } from './components/LandingSections'
 import { Navbar, type AuthModalIntent } from './components/Navbar'
 import { ProfilePage } from './components/ProfilePage'
+import { ProjectPage } from './components/ProjectPage'
+import { WorkspacePage } from './components/WorkspacePage'
 import { useAuth } from './contexts/useAuth'
 
 function RouteLoading() {
@@ -41,15 +43,17 @@ function App() {
   }, [])
 
   const route = pathname.replace(/\/+$/, '') || '/'
+  const workspaceMatch = route.match(/^\/workspaces\/([^/]+)$/)
+  const projectMatch = route.match(/^\/projects\/([^/]+)$/)
 
-  if (route === '/dashboard' || route === '/profile') {
+  if (route === '/dashboard' || route === '/profile' || workspaceMatch || projectMatch) {
     if (isLoading) return <RouteLoading />
     if (!isAuthenticated) return <RouteRedirect to="/login" navigate={navigate} />
     if (route === '/profile') return <ProfilePage onNavigate={navigate} />
-    return <DashboardPage
-      onLogout={() => { logout(); navigate('/login', true) }}
-      onNavigate={navigate}
-    />
+    const onLogout = () => { logout(); navigate('/login', true) }
+    if (workspaceMatch) return <WorkspacePage key={workspaceMatch[1]} workspaceId={decodeURIComponent(workspaceMatch[1])} onLogout={onLogout} onNavigate={navigate} />
+    if (projectMatch) return <ProjectPage key={projectMatch[1]} projectId={decodeURIComponent(projectMatch[1])} onLogout={onLogout} onNavigate={navigate} />
+    return <DashboardPage onLogout={onLogout} onNavigate={navigate} />
   }
 
   if (route === '/signup' || route === '/login') {

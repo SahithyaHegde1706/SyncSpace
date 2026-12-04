@@ -8,6 +8,7 @@ import {
 import { AuthContext, type AuthContextValue } from './auth-context'
 import {
   ApiError,
+  AUTH_SESSION_TOKEN_KEY,
   getCurrentUser,
   login as loginRequest,
   signup as signupRequest,
@@ -19,7 +20,7 @@ import {
   type SignupRequest,
 } from '../lib/api'
 
-const SESSION_TOKEN_KEY = 'syncspace.session-token'
+const SESSION_TOKEN_KEY = AUTH_SESSION_TOKEN_KEY
 
 interface AuthProviderProps {
   children: ReactNode

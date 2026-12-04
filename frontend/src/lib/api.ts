@@ -1,4 +1,5 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000/api').replace(/\/+$/, '')
+export const AUTH_SESSION_TOKEN_KEY = 'syncspace.session-token'
 
 export class ApiError extends Error {
   readonly status: number | undefined
@@ -62,6 +63,20 @@ export async function apiRequest<T>(
   }
 
   return payload as T
+}
+
+async function authenticatedApiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  let token: string | null
+  try {
+    token = window.sessionStorage.getItem(AUTH_SESSION_TOKEN_KEY)
+  } catch {
+    token = null
+  }
+  if (!token) throw new ApiError('Please sign in to continue.', 401)
+
+  const headers = new Headers(options.headers)
+  headers.set('Authorization', `Bearer ${token}`)
+  return apiRequest<T>(path, { ...options, headers })
 }
 
 export interface HealthResponse {
@@ -155,4 +170,141 @@ export function updateProfile(
     headers: { Authorization: `Bearer ${token}` },
     body: input,
   })
+}
+
+export type WorkspaceRole = 'owner' | 'admin' | 'member'
+export type WorkspaceVisibility = 'private' | 'public'
+
+export interface WorkspaceUserSummary {
+  id: string
+  name: string
+  email: string
+  avatar: string | null
+  bio: string | null
+}
+
+export interface WorkspaceMemberSummary {
+  user: WorkspaceUserSummary | null
+  role: WorkspaceRole
+  joinedAt: string
+}
+
+export interface WorkspaceSummary {
+  id: string
+  name: string
+  description: string | null
+  owner: WorkspaceUserSummary | null
+  members: WorkspaceMemberSummary[]
+  visibility: WorkspaceVisibility
+  createdAt: string
+  updatedAt: string
+}
+
+export interface WorkspaceCreateResponse {
+  success: true
+  message: string
+  workspace: {
+    id: string
+    name: string
+    description: string | null
+    owner: string
+    members: Array<{ user: string; role: WorkspaceRole; joinedAt: string }>
+    visibility: WorkspaceVisibility
+    createdAt: string
+    updatedAt: string
+  }
+}
+
+export interface WorkspaceListResponse {
+  success: true
+  workspaces: WorkspaceSummary[]
+}
+
+export interface WorkspaceDetailResponse {
+  success: true
+  workspace: WorkspaceSummary
+}
+
+export interface WorkspaceMembersResponse {
+  success: true
+  members: WorkspaceMemberSummary[]
+}
+
+export interface WorkspaceCreateInput {
+  name: string
+  description?: string
+  visibility?: WorkspaceVisibility
+}
+
+export type ProjectStatus = 'planning' | 'active' | 'on-hold' | 'completed'
+export type ProjectPriority = 'low' | 'medium' | 'high'
+
+export interface ProjectSummary {
+  id: string
+  name: string
+  description: string | null
+  workspace: string
+  createdBy: string
+  status: ProjectStatus
+  priority: ProjectPriority
+  startDate: string | null
+  dueDate: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ProjectListResponse {
+  success: true
+  projects: ProjectSummary[]
+}
+
+export interface ProjectDetailResponse {
+  success: true
+  project: ProjectSummary
+}
+
+export interface ProjectCreateInput {
+  name: string
+  description?: string
+  status?: ProjectStatus
+  priority?: ProjectPriority
+  startDate?: string
+  dueDate?: string
+}
+
+export interface ProjectCreateResponse {
+  success: true
+  message: string
+  project: ProjectSummary
+}
+
+export function getWorkspaces(signal?: AbortSignal): Promise<WorkspaceListResponse> {
+  return authenticatedApiRequest<WorkspaceListResponse>('/workspaces', { signal })
+}
+
+export function createWorkspace(input: WorkspaceCreateInput): Promise<WorkspaceCreateResponse> {
+  return authenticatedApiRequest<WorkspaceCreateResponse>('/workspaces', { method: 'POST', body: input })
+}
+
+export function getWorkspace(workspaceId: string, signal?: AbortSignal): Promise<WorkspaceDetailResponse> {
+  return authenticatedApiRequest<WorkspaceDetailResponse>(`/workspaces/${encodeURIComponent(workspaceId)}`, { signal })
+}
+
+export function getWorkspaceMembers(workspaceId: string, signal?: AbortSignal): Promise<WorkspaceMembersResponse> {
+  return authenticatedApiRequest<WorkspaceMembersResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/members`, { signal })
+}
+
+export function getWorkspaceProjects(workspaceId: string, signal?: AbortSignal): Promise<ProjectListResponse> {
+  return authenticatedApiRequest<ProjectListResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/projects`, { signal })
+}
+
+export function createProject(workspaceId: string, input: ProjectCreateInput): Promise<ProjectCreateResponse> {
+  return authenticatedApiRequest<ProjectCreateResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/projects`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function getProject(projectId: string, signal?: AbortSignal): Promise<ProjectDetailResponse> {
+  return authenticatedApiRequest<ProjectDetailResponse>(`/projects/${encodeURIComponent(projectId)}`, { signal })
 }
