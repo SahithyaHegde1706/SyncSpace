@@ -9,6 +9,7 @@ import {
 import { useAuth } from '../contexts/useAuth'
 import { WorkspaceLayout } from './WorkspaceLayout'
 import { TaskBoard } from './TaskBoard'
+import { useWorkspaceRoom } from '../realtime/useRooms'
 
 interface ProjectPageProps {
   projectId: string
@@ -34,11 +35,13 @@ function statusClass(status: ProjectSummary['status']) {
 }
 
 export function ProjectPage({ projectId, onLogout, onNavigate }: ProjectPageProps) {
-  const { logout } = useAuth()
+  const { logout, user } = useAuth()
   const [project, setProject] = useState<ProjectSummary | null>(null)
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
+  const [onlineUserIds, setOnlineUserIds] = useState<string[]>([])
+  const { socket } = useWorkspaceRoom(workspace?.id)
 
   const handleError = useCallback((caught: unknown) => {
     if (caught instanceof ApiError && caught.status === 401) {
@@ -69,6 +72,60 @@ export function ProjectPage({ projectId, onLogout, onNavigate }: ProjectPageProp
     const timeout = window.setTimeout(() => { void loadProject(controller.signal) }, 0)
     return () => { window.clearTimeout(timeout); controller.abort() }
   }, [loadProject])
+
+  useEffect(() => {
+    if (!socket || !workspace) return
+    const refreshProject = (payload: { workspaceId?: string }) => {
+      if (payload.workspaceId !== workspace.id) return
+      const controller = new AbortController()
+      void loadProject(controller.signal)
+    }
+    const memberRemoved = (payload: { workspaceId?: string; userId?: string }) => {
+      if (payload.workspaceId !== workspace.id) return
+      if (payload.userId === user?.id) onNavigate('/dashboard')
+      else refreshProject(payload)
+    }
+    const accessRevoked = (payload: { workspaceId?: string }) => { if (payload.workspaceId === workspace.id) onNavigate('/dashboard') }
+    const projectUpdated = (payload: { workspaceId?: string; project?: ProjectSummary }) => {
+      if (payload.workspaceId === workspace.id && payload.project?.id === projectId) {
+        setProject(payload.project)
+      }
+    }
+    const projectDeleted = (payload: { workspaceId?: string; projectId?: string }) => {
+      if (payload.workspaceId === workspace.id && payload.projectId === projectId) onNavigate(`/workspaces/${workspace.id}`)
+    }
+    const presenceInitial = (payload: { workspaceId?: string; userIds?: string[] }) => {
+      if (payload.workspaceId === workspace.id && Array.isArray(payload.userIds)) setOnlineUserIds(payload.userIds.filter((id) => typeof id === 'string'))
+    }
+    const presenceOnline = (payload: { workspaceId?: string; userId?: string }) => {
+      if (payload.workspaceId === workspace.id && typeof payload.userId === 'string') setOnlineUserIds((current) => current.includes(payload.userId!) ? current : [...current, payload.userId!])
+    }
+    const presenceOffline = (payload: { workspaceId?: string; userId?: string }) => {
+      if (payload.workspaceId === workspace.id && typeof payload.userId === 'string') setOnlineUserIds((current) => current.filter((id) => id !== payload.userId))
+    }
+    socket.on('workspace:roleChanged', refreshProject)
+    socket.on('workspace:ownershipTransferred', refreshProject)
+    socket.on('workspace:memberAdded', refreshProject)
+    socket.on('workspace:memberRemoved', memberRemoved)
+    socket.on('workspace:accessRevoked', accessRevoked)
+    socket.on('project:updated', projectUpdated)
+    socket.on('project:deleted', projectDeleted)
+    socket.on('presence:initial', presenceInitial)
+    socket.on('presence:online', presenceOnline)
+    socket.on('presence:offline', presenceOffline)
+    return () => {
+      socket.off('workspace:roleChanged', refreshProject)
+      socket.off('workspace:ownershipTransferred', refreshProject)
+      socket.off('workspace:memberAdded', refreshProject)
+      socket.off('workspace:memberRemoved', memberRemoved)
+      socket.off('workspace:accessRevoked', accessRevoked)
+      socket.off('project:updated', projectUpdated)
+      socket.off('project:deleted', projectDeleted)
+      socket.off('presence:initial', presenceInitial)
+      socket.off('presence:online', presenceOnline)
+      socket.off('presence:offline', presenceOffline)
+    }
+  }, [socket, workspace, loadProject, user?.id, onNavigate, projectId])
 
   return (
     <WorkspaceLayout activePath={workspace ? `/workspaces/${workspace.id}` : ''} onLogout={onLogout} onNavigate={onNavigate} workspaces={workspace ? [workspace] : []}>
@@ -122,7 +179,7 @@ export function ProjectPage({ projectId, onLogout, onNavigate }: ProjectPageProp
             </div>
           </section>
 
-          <TaskBoard projectId={project.id} members={workspace.members} onUnauthorized={() => { logout(); onNavigate('/login') }} />
+          <TaskBoard projectId={project.id} workspaceId={workspace.id} members={workspace.members} onlineUserIds={onlineUserIds} onUnauthorized={() => { logout(); onNavigate('/login') }} onAccessRevoked={() => onNavigate('/dashboard')} />
         </div>
       ) : null}
     </WorkspaceLayout>

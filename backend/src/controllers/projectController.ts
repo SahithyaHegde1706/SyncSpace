@@ -6,6 +6,8 @@ import Project, {
   type ProjectStatus,
 } from '../models/Project.js'
 import { canManageWorkspace, getWorkspaceAccess } from '../services/workspaceAccess.js'
+import { publishProjectEvent } from '../realtime/socketServer.js'
+import { recordActivity } from '../services/activityService.js'
 
 interface ProjectBody {
   name?: unknown
@@ -229,6 +231,16 @@ export const createProject: RequestHandler<
       createdBy: authenticatedUser.userId,
     })
     await project.save()
+    publishProjectEvent('project:created', workspace.id, { project: toProjectResponse(project) })
+    await recordActivity({
+      actorId: authenticatedUser.userId,
+      recipientIds: workspace.members.map((member) => member.user.toString()),
+      workspaceId: workspace.id,
+      projectId: project.id,
+      type: 'project-created',
+      message: `Created project “${project.name}”.`,
+      sourceId: project.id,
+    })
 
     response.status(201).json({
       success: true,
@@ -396,6 +408,16 @@ export const updateProject: RequestHandler<
     if ('startDate' in updates) project.startDate = updates.startDate ?? undefined
     if ('dueDate' in updates) project.dueDate = updates.dueDate ?? undefined
     await project.save()
+    publishProjectEvent('project:updated', workspace.id, { project: toProjectResponse(project) })
+    await recordActivity({
+      actorId: authenticatedUser.userId,
+      recipientIds: workspace.members.map((member) => member.user.toString()),
+      workspaceId: workspace.id,
+      projectId: project.id,
+      type: 'project-updated',
+      message: `Updated project “${project.name}”.`,
+      sourceId: `${project.id}:${project.updatedAt.toISOString()}`,
+    })
 
     response.status(200).json({
       success: true,
@@ -447,6 +469,7 @@ export const deleteProject: RequestHandler<
     }
 
     await project.deleteOne()
+    publishProjectEvent('project:deleted', workspace.id, { projectId: project.id })
     response.status(200).json({ success: true, message: 'Project deleted successfully.' })
   } catch (error) {
     console.error('Project deletion failed:', error)

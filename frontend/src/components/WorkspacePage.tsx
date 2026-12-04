@@ -14,6 +14,7 @@ import {
 } from '../lib/api'
 import { useAuth } from '../contexts/useAuth'
 import { WorkspaceLayout } from './WorkspaceLayout'
+import { useWorkspaceRoom } from '../realtime/useRooms'
 
 interface WorkspacePageProps {
   workspaceId: string
@@ -38,21 +39,24 @@ function statusClass(status: ProjectStatus) {
   return 'bg-[#eaf0f4] text-[#536c82]'
 }
 
-function MemberAvatar({ member }: { member: WorkspaceMemberSummary }) {
+function MemberAvatar({ member, isOnline }: { member: WorkspaceMemberSummary; isOnline: boolean }) {
   const name = member.user?.name ?? 'Former member'
   const initials = name.split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || '?'
   return (
-    <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#fffefa] bg-[#e8eee4] text-[10px] font-semibold text-[#547358]" title={name}>
+    <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#fffefa] bg-[#e8eee4] text-[10px] font-semibold text-[#547358]" title={`${name} · ${isOnline ? 'Online' : 'Offline'}`}>
       {member.user?.avatar ? <img src={member.user.avatar} alt="" className="h-full w-full object-cover" /> : initials}
+      <span aria-label={isOnline ? 'Online' : 'Offline'} className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white ${isOnline ? 'bg-[#4f9862]' : 'bg-[#c5ccc3]'}`} />
     </div>
   )
 }
 
 export function WorkspacePage({ workspaceId, onLogout, onNavigate }: WorkspacePageProps) {
   const { user, logout } = useAuth()
+  const { socket, isConnected } = useWorkspaceRoom(workspaceId)
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null)
   const [members, setMembers] = useState<WorkspaceMemberSummary[]>([])
   const [projects, setProjects] = useState<ProjectSummary[]>([])
+  const [onlineUserIds, setOnlineUserIds] = useState<string[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
   const [isCreating, setIsCreating] = useState(false)
@@ -98,6 +102,49 @@ export function WorkspacePage({ workspaceId, onLogout, onNavigate }: WorkspacePa
     const timeout = window.setTimeout(() => { void loadWorkspace(controller.signal) }, 0)
     return () => { window.clearTimeout(timeout); controller.abort() }
   }, [loadWorkspace])
+
+  useEffect(() => {
+    if (!socket) return
+    const presenceInitial = (payload: { workspaceId?: string; userIds?: string[] }) => {
+      if (payload.workspaceId === workspaceId && Array.isArray(payload.userIds)) setOnlineUserIds(payload.userIds.filter((id) => typeof id === 'string'))
+    }
+    const presenceOnline = (payload: { workspaceId?: string; userId?: string }) => {
+      if (payload.workspaceId === workspaceId && typeof payload.userId === 'string') setOnlineUserIds((current) => current.includes(payload.userId!) ? current : [...current, payload.userId!])
+    }
+    const presenceOffline = (payload: { workspaceId?: string; userId?: string }) => {
+      if (payload.workspaceId === workspaceId && typeof payload.userId === 'string') setOnlineUserIds((current) => current.filter((id) => id !== payload.userId))
+    }
+    const refreshWorkspace = (payload: { workspaceId?: string }) => {
+      if (payload.workspaceId && payload.workspaceId !== workspaceId) return
+      const controller = new AbortController()
+      void loadWorkspace(controller.signal)
+    }
+    const accessRevoked = (payload: { workspaceId?: string }) => { if (payload.workspaceId === workspaceId) onNavigate('/dashboard') }
+    socket.on('presence:initial', presenceInitial)
+    socket.on('presence:online', presenceOnline)
+    socket.on('presence:offline', presenceOffline)
+    socket.on('workspace:memberAdded', refreshWorkspace)
+    socket.on('workspace:memberRemoved', refreshWorkspace)
+    socket.on('workspace:roleChanged', refreshWorkspace)
+    socket.on('workspace:ownershipTransferred', refreshWorkspace)
+    socket.on('project:created', refreshWorkspace)
+    socket.on('project:updated', refreshWorkspace)
+    socket.on('project:deleted', refreshWorkspace)
+    socket.on('workspace:accessRevoked', accessRevoked)
+    return () => {
+      socket.off('presence:initial', presenceInitial)
+      socket.off('presence:online', presenceOnline)
+      socket.off('presence:offline', presenceOffline)
+      socket.off('workspace:memberAdded', refreshWorkspace)
+      socket.off('workspace:memberRemoved', refreshWorkspace)
+      socket.off('workspace:roleChanged', refreshWorkspace)
+      socket.off('workspace:ownershipTransferred', refreshWorkspace)
+      socket.off('project:created', refreshWorkspace)
+      socket.off('project:updated', refreshWorkspace)
+      socket.off('project:deleted', refreshWorkspace)
+      socket.off('workspace:accessRevoked', accessRevoked)
+    }
+  }, [socket, workspaceId, loadWorkspace, onNavigate, isConnected])
 
   const actorMembership = useMemo(() => members.find((member) => member.user?.id === user?.id), [members, user?.id])
   const canCreateProject = actorMembership?.role === 'owner' || actorMembership?.role === 'admin'
@@ -243,14 +290,14 @@ export function WorkspacePage({ workspaceId, onLogout, onNavigate }: WorkspacePa
                 <h2 id="members-heading" className="font-display mt-1 text-lg font-semibold tracking-[-0.025em]">Members</h2>
               </div>
               <div className="flex items-center">
-                {members.slice(0, 6).map((member, index) => <span key={member.user?.id ?? `${member.role}-${index}`} className={index ? '-ml-2' : ''}><MemberAvatar member={member} /></span>)}
+                {members.slice(0, 6).map((member, index) => <span key={member.user?.id ?? `${member.role}-${index}`} className={index ? '-ml-2' : ''}><MemberAvatar member={member} isOnline={onlineUserIds.includes(member.user?.id ?? '')} /></span>)}
                 {members.length > 6 && <span className="-ml-2 flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#fffefa] bg-[#f0f2eb] text-[10px] font-semibold text-[#718073]">+{members.length - 6}</span>}
               </div>
             </div>
             <div className="mt-5 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {members.map((member, index) => (
                 <div key={member.user?.id ?? `${member.role}-${index}`} className="flex min-w-0 items-center gap-3 rounded-xl bg-[#fafbf7] px-3 py-2.5">
-                  <MemberAvatar member={member} />
+                  <MemberAvatar member={member} isOnline={onlineUserIds.includes(member.user?.id ?? '')} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-[#35463a]">{member.user?.name ?? 'Former member'}</p>
                     <p className="truncate text-xs text-[#909b90]">{member.user?.email ?? 'Profile unavailable'}</p>

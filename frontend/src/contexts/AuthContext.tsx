@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react'
 import { AuthContext, type AuthContextValue } from './auth-context'
+import { RealtimeProvider } from './RealtimeProvider'
 import {
   ApiError,
   AUTH_SESSION_TOKEN_KEY,
@@ -137,6 +138,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
     logout,
   }), [user, token, isLoading, login, signup, refreshUser, updateProfile, logout])
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+  return (
+    <AuthContext.Provider value={value}>
+      <RealtimeProvider token={token} user={user} logout={logout}>{children}</RealtimeProvider>
+    </AuthContext.Provider>
+  )
 }
 

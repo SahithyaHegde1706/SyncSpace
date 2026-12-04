@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError,
   createTask,
@@ -12,11 +12,15 @@ import {
   type WorkspaceMemberSummary,
 } from '../lib/api'
 import { useAuth } from '../contexts/useAuth'
+import { useProjectRoom } from '../realtime/useRooms'
 
 interface TaskBoardProps {
   projectId: string
   members: WorkspaceMemberSummary[]
   onUnauthorized: () => void
+  workspaceId: string
+  onAccessRevoked: () => void
+  onlineUserIds: string[]
 }
 
 const columns: Array<{ status: TaskStatus; title: string; color: string }> = [
@@ -85,8 +89,9 @@ function toInput(form: TaskFormState): TaskInput {
   }
 }
 
-export function TaskBoard({ projectId, members, onUnauthorized }: TaskBoardProps) {
+export function TaskBoard({ projectId, members, onUnauthorized, workspaceId, onAccessRevoked, onlineUserIds }: TaskBoardProps) {
   const { user } = useAuth()
+  const { socket } = useProjectRoom(projectId)
   const [tasks, setTasks] = useState<TaskSummary[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
@@ -102,6 +107,7 @@ export function TaskBoard({ projectId, members, onUnauthorized }: TaskBoardProps
   const [statusFilter, setStatusFilter] = useState<TaskStatus | ''>('')
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | ''>('')
   const [assigneeFilter, setAssigneeFilter] = useState('')
+  const reloadController = useRef<AbortController | null>(null)
 
   const currentRole = members.find((member) => member.user?.id === user?.id)?.role
   const canManage = currentRole === 'owner' || currentRole === 'admin'
@@ -134,16 +140,56 @@ export function TaskBoard({ projectId, members, onUnauthorized }: TaskBoardProps
     }
   }, [projectId, priorityFilter, assigneeFilter, onUnauthorized])
 
+  const reload = useCallback(() => {
+    reloadController.current?.abort()
+    const controller = new AbortController()
+    reloadController.current = controller
+    void loadTasks(controller.signal)
+  }, [loadTasks])
+
+  useEffect(() => () => reloadController.current?.abort(), [])
+
   useEffect(() => {
     const controller = new AbortController()
     const timeout = window.setTimeout(() => { void loadTasks(controller.signal) }, 0)
     return () => { window.clearTimeout(timeout); controller.abort() }
   }, [loadTasks])
 
-  const reload = useCallback(() => {
-    const controller = new AbortController()
-    void loadTasks(controller.signal)
-  }, [loadTasks])
+  useEffect(() => {
+    if (!socket) return
+    let timer = 0
+    const refreshForProject = (payload: { projectId?: string; task?: TaskSummary }) => {
+      if (payload?.projectId !== projectId) return
+      if (payload.task && selectedTask?.id === payload.task.id) setSelectedTask(payload.task)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(reload, 120)
+    }
+    const refreshAfterDelete = (payload: { projectId?: string; taskId?: string }) => {
+      if (payload?.projectId !== projectId) return
+      if (selectedTask?.id === payload.taskId) setSelectedTask(null)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(reload, 120)
+    }
+    const accessRevoked = (payload: { workspaceId?: string }) => { if (payload?.workspaceId === workspaceId) onAccessRevoked() }
+    const onReconnect = () => reload()
+    socket.on('connect', onReconnect)
+    socket.on('task:created', refreshForProject)
+    socket.on('task:updated', refreshForProject)
+    socket.on('task:statusChanged', refreshForProject)
+    socket.on('task:assigned', refreshForProject)
+    socket.on('task:deleted', refreshAfterDelete)
+    socket.on('workspace:accessRevoked', accessRevoked)
+    return () => {
+      window.clearTimeout(timer)
+      socket.off('task:created', refreshForProject)
+      socket.off('task:updated', refreshForProject)
+      socket.off('task:statusChanged', refreshForProject)
+      socket.off('task:assigned', refreshForProject)
+      socket.off('task:deleted', refreshAfterDelete)
+      socket.off('workspace:accessRevoked', accessRevoked)
+      socket.off('connect', onReconnect)
+    }
+  }, [socket, projectId, workspaceId, selectedTask?.id, reload, onAccessRevoked])
 
   const visibleTasks = useMemo(() => tasks.filter((task) => {
     if (statusFilter && task.status !== statusFilter) return false
@@ -261,7 +307,7 @@ export function TaskBoard({ projectId, members, onUnauthorized }: TaskBoardProps
                         <div className="flex items-start justify-between gap-2"><span className="line-clamp-2 text-sm font-semibold leading-5 text-[#304135]">{task.title}</span><span className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase ${task.priority === 'urgent' || task.priority === 'high' ? 'bg-[#f8e7df] text-[#984f32]' : task.priority === 'medium' ? 'bg-[#f7f0dc] text-[#88702d]' : 'bg-[#edf1e9] text-[#687968]'}`}>{task.priority}</span></div>
                         <span className="mt-2 inline-flex rounded-full bg-[#f1f4ed] px-2 py-0.5 text-[9px] font-medium capitalize text-[#708071]">{task.status.replace('-', ' ')}</span>
                         {task.description && <p className="mt-2 line-clamp-2 text-xs leading-5 text-[#859084]">{task.description}</p>}
-                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#f0f1eb] pt-2.5"><span className="text-[10px] text-[#7b887b]">◷ {dateLabel(task.dueDate)}</span><div className="flex -space-x-1.5" aria-label="Assignees">{task.assignees.length ? task.assignees.slice(0, 3).map((id) => { const member = memberById.get(id); return <span key={id} title={member?.name ?? 'Workspace member'} className="flex h-6 w-6 items-center justify-center overflow-hidden rounded-full border-2 border-[#fffefa] bg-[#e4ede1] text-[8px] font-semibold text-[#47634b]">{member?.avatar ? <img src={member.avatar} alt="" className="h-full w-full object-cover" /> : initials(member?.name ?? 'Member')}</span> }) : <span className="text-[10px] text-[#a0aaa0]">Unassigned</span>}</div></div>
+                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#f0f1eb] pt-2.5"><span className="text-[10px] text-[#7b887b]">◷ {dateLabel(task.dueDate)}</span><div className="flex -space-x-1.5" aria-label="Assignees">{task.assignees.length ? task.assignees.slice(0, 3).map((id) => { const member = memberById.get(id); const isOnline = onlineUserIds.includes(id); return <span key={id} title={`${member?.name ?? 'Workspace member'} · ${isOnline ? 'Online' : 'Offline'}`} className={`relative flex h-6 w-6 items-center justify-center overflow-hidden rounded-full border-2 bg-[#e4ede1] text-[8px] font-semibold text-[#47634b] ${isOnline ? 'border-[#72a17a]' : 'border-[#fffefa]'}`}>{member?.avatar ? <img src={member.avatar} alt="" className="h-full w-full object-cover" /> : initials(member?.name ?? 'Member')}<span className={`absolute bottom-0 right-0 h-2 w-2 rounded-full border border-white ${isOnline ? 'bg-[#4f9862]' : 'bg-[#c5ccc3]'}`} /></span> }) : <span className="text-[10px] text-[#a0aaa0]">Unassigned</span>}</div></div>
                       </button>
                     ))}
                     {columnTasks.length === 0 && <p className="rounded-xl border border-dashed border-[#d8dfd5] px-3 py-5 text-center text-xs text-[#9aa49a]">No tasks here</p>}

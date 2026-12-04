@@ -6,6 +6,8 @@ import {
   canRemoveWorkspaceMember,
   getWorkspaceAccess,
 } from '../services/workspaceAccess.js'
+import { publishWorkspaceEvent, revokeWorkspaceSocketAccess } from '../realtime/socketServer.js'
+import { recordActivity } from '../services/activityService.js'
 
 const publicUserFields = 'name email avatar bio'
 const assignableRoles = new Set<WorkspaceMemberRole>(['admin', 'member'])
@@ -81,6 +83,15 @@ export const updateWorkspaceMemberRole: RequestHandler = async (request, respons
 
     target.role = values.role as 'admin' | 'member'
     await workspace.save()
+    publishWorkspaceEvent(workspace.id, 'workspace:roleChanged', { workspaceId: workspace.id, userId: memberId, role: target.role })
+    await recordActivity({
+      actorId,
+      recipientIds: workspace.members.map((member) => member.user.toString()),
+      workspaceId: workspace.id,
+      type: 'workspace-role-changed',
+      message: `Changed a workspace member's role to ${target.role}.`,
+      sourceId: `${memberId}:${workspace.updatedAt.toISOString()}`,
+    })
     return response.status(200).json({
       success: true,
       message: 'Workspace member role updated.',
@@ -138,7 +149,11 @@ export const removeWorkspaceMember: RequestHandler = async (request, response) =
     await session.endSession()
   }
 
-  if (outcome.value === 'removed') return response.status(200).json({ success: true, message: 'Workspace member removed.' })
+  if (outcome.value === 'removed') {
+    publishWorkspaceEvent(workspaceId, 'workspace:memberRemoved', { workspaceId, userId: memberId })
+    await revokeWorkspaceSocketAccess(workspaceId, memberId)
+    return response.status(200).json({ success: true, message: 'Workspace member removed.' })
+  }
   if (outcome.value === 'missing-workspace') return fail(response, 404, 'Workspace was not found.')
   if (outcome.value === 'missing-target') return fail(response, 404, 'Workspace member was not found.')
   if (outcome.value === 'not-member') return fail(response, 403, 'You are not a member of this workspace.')
@@ -201,6 +216,7 @@ export const transferWorkspaceOwnership: RequestHandler = async (request, respon
   }
 
   if (outcome.value === 'transferred') {
+    publishWorkspaceEvent(workspaceId, 'workspace:ownershipTransferred', { workspaceId, previousOwnerId: actorId, newOwnerId })
     return response.status(200).json({ success: true, message: 'Workspace ownership transferred.' })
   }
   if (outcome.value === 'missing-workspace') return fail(response, 404, 'Workspace was not found.')

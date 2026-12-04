@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import type { WorkspaceSummary } from '../lib/api'
 import { useAuth } from '../contexts/useAuth'
+import { useRealtime } from '../contexts/useRealtime'
+import { NotificationBell } from './NotificationBell'
 import { SyncSpaceLogo } from './SyncSpaceLogo'
 
 interface WorkspaceLayoutProps {
@@ -23,6 +25,7 @@ export function WorkspaceLayout({
   workspaces = [],
 }: WorkspaceLayoutProps) {
   const { user } = useAuth()
+  const { isConnected, connectionError } = useRealtime()
 
   const navLink = (label: string, path: string, icon: string) => (
     <button
@@ -105,8 +108,13 @@ export function WorkspaceLayout({
           </button>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => onNavigate('/profile')} className="rounded-full border border-[#dde3d8] bg-white px-3 py-2 text-xs font-medium text-[#506153]">Profile</button>
+            <NotificationBell onNavigate={onNavigate} />
             <button type="button" onClick={onLogout} className="rounded-full bg-[#005b32] px-3 py-2 text-xs font-medium text-white">Sign out</button>
           </div>
+        </header>
+        <header className="hidden items-center justify-end gap-4 border-b border-[#e1e6dc] bg-[#fbfaf5]/75 px-7 py-3 lg:flex">
+          <span className="flex items-center gap-2 text-xs text-[#819082]" title={connectionError || (isConnected ? 'Real-time connection is active.' : 'Waiting for real-time connection.')}><span className={`h-2 w-2 rounded-full ${isConnected ? 'bg-[#4f9862]' : 'bg-[#c5a76c]'}`} />{isConnected ? 'Live' : 'Reconnecting'}</span>
+          <NotificationBell onNavigate={onNavigate} />
         </header>
         <main className="mx-auto w-full max-w-[1320px] px-4 py-7 sm:px-7 sm:py-9 xl:px-10">
           {children}

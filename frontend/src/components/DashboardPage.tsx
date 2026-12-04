@@ -10,6 +10,7 @@ import {
 } from '../lib/api'
 import { useAuth } from '../contexts/useAuth'
 import { WorkspaceLayout } from './WorkspaceLayout'
+import { useRealtime } from '../contexts/useRealtime'
 
 interface DashboardPageProps {
   onLogout: () => void
@@ -40,6 +41,7 @@ function statusClass(status: ProjectSummary['status']) {
 
 export function DashboardPage({ onLogout, onNavigate }: DashboardPageProps) {
   const { user, logout } = useAuth()
+  const { socket, isConnected } = useRealtime()
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
   const [projects, setProjects] = useState<RecentProject[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -52,6 +54,7 @@ export function DashboardPage({ onLogout, onNavigate }: DashboardPageProps) {
   const [projectError, setProjectError] = useState('')
   const [formError, setFormError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
+  const workspaceIdsKey = useMemo(() => workspaces.map((workspace) => workspace.id).join(','), [workspaces])
 
   const handleError = useCallback((caught: unknown) => {
     if (caught instanceof ApiError && caught.status === 401) {
@@ -91,6 +94,32 @@ export function DashboardPage({ onLogout, onNavigate }: DashboardPageProps) {
     const timeout = window.setTimeout(() => { void loadDashboard(controller.signal) }, 0)
     return () => { window.clearTimeout(timeout); controller.abort() }
   }, [loadDashboard])
+
+  useEffect(() => {
+    if (!socket) return
+    const workspaceIds = workspaceIdsKey ? workspaceIdsKey.split(',') : []
+    const refresh = () => {
+      const controller = new AbortController()
+      void loadDashboard(controller.signal)
+    }
+    const memberAdded = (payload: { userId: string }) => { if (payload.userId === user?.id) refresh() }
+    workspaceIds.forEach((workspaceId) => socket.emit('workspace:join', { workspaceId }))
+    socket.on('workspace:created', refresh)
+    socket.on('workspace:memberAdded', memberAdded)
+    socket.on('project:created', refresh)
+    socket.on('project:updated', refresh)
+    socket.on('project:deleted', refresh)
+    socket.on('workspace:accessRevoked', refresh)
+    return () => {
+      workspaceIds.forEach((workspaceId) => socket.emit('workspace:leave', { workspaceId }))
+      socket.off('workspace:created', refresh)
+      socket.off('project:created', refresh)
+      socket.off('project:updated', refresh)
+      socket.off('project:deleted', refresh)
+      socket.off('workspace:accessRevoked', refresh)
+      socket.off('workspace:memberAdded', memberAdded)
+    }
+  }, [socket, isConnected, workspaceIdsKey, loadDashboard, user?.id])
 
   const recentProjects = useMemo(() => projects.slice(0, 5), [projects])
 

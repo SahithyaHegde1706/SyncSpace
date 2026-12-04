@@ -323,6 +323,23 @@ export interface TaskDeleteResponse {
   message: string
 }
 
+export interface NotificationSummary {
+  id: string
+  actor: { id: string; name: string; avatar: string | null } | null
+  workspace: string
+  project: string | null
+  task: string | null
+  type: string
+  message: string
+  readAt: string | null
+  createdAt: string
+}
+
+export interface NotificationsResponse {
+  success: true
+  notifications: NotificationSummary[]
+}
+
 export function getWorkspaces(signal?: AbortSignal): Promise<WorkspaceListResponse> {
   return authenticatedApiRequest<WorkspaceListResponse>('/workspaces', { signal })
 }
@@ -376,4 +393,20 @@ export function updateTask(taskId: string, input: TaskInput): Promise<TaskRespon
 
 export function deleteTask(taskId: string): Promise<TaskDeleteResponse> {
   return authenticatedApiRequest<TaskDeleteResponse>(`/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' })
+}
+
+export function getNotifications(signal?: AbortSignal): Promise<NotificationsResponse> {
+  return authenticatedApiRequest<NotificationsResponse>('/notifications', { signal })
+}
+
+export function getUnreadNotificationCount(signal?: AbortSignal): Promise<{ success: true; count: number }> {
+  return authenticatedApiRequest<{ success: true; count: number }>('/notifications/unread-count', { signal })
+}
+
+export function markNotificationRead(notificationId: string): Promise<{ success: boolean; notification?: NotificationSummary }> {
+  return authenticatedApiRequest(`/notifications/${encodeURIComponent(notificationId)}/read`, { method: 'PATCH' })
+}
+
+export function markAllNotificationsRead(): Promise<{ success: true; modifiedCount: number }> {
+  return authenticatedApiRequest('/notifications/read-all', { method: 'PATCH' })
 }

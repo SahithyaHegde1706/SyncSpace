@@ -9,6 +9,8 @@ import Workspace, {
   type WorkspaceVisibility,
 } from '../models/Workspace.js'
 import { canManageWorkspace, getWorkspaceAccess } from '../services/workspaceAccess.js'
+import { publishWorkspaceCreatedToUser, publishWorkspaceEvent, publishWorkspaceEventToUser, revokeWorkspaceSocketAccess } from '../realtime/socketServer.js'
+import { recordActivity } from '../services/activityService.js'
 
 interface WorkspaceCreateBody {
   name?: unknown
@@ -291,6 +293,9 @@ export const acceptWorkspaceInvitation: RequestHandler<
     | 'workspace_missing'
     | 'already_member'
   const outcome: { value: AcceptOutcome } = { value: 'not_found' }
+  let acceptedWorkspaceId = ''
+  let acceptedInvitationId = ''
+  let acceptedMemberIds: string[] = []
 
   try {
     await session.withTransaction(async () => {
@@ -339,6 +344,9 @@ export const acceptWorkspaceInvitation: RequestHandler<
 
       invitation.status = 'accepted'
       await invitation.save({ session })
+      acceptedWorkspaceId = workspace.id
+      acceptedInvitationId = invitation.id
+      acceptedMemberIds = workspace.members.map((member) => member.user.toString())
       outcome.value = 'accepted'
     })
   } catch (error) {
@@ -350,6 +358,16 @@ export const acceptWorkspaceInvitation: RequestHandler<
   }
 
   if (outcome.value === 'accepted') {
+    publishWorkspaceEvent(acceptedWorkspaceId, 'workspace:memberAdded', { workspaceId: acceptedWorkspaceId, userId: authenticatedUser.userId, role: 'member' })
+    publishWorkspaceEventToUser(authenticatedUser.userId, 'workspace:memberAdded', { workspaceId: acceptedWorkspaceId, userId: authenticatedUser.userId, role: 'member' })
+    await recordActivity({
+      actorId: authenticatedUser.userId,
+      recipientIds: acceptedMemberIds,
+      workspaceId: acceptedWorkspaceId,
+      type: 'workspace-invitation-accepted',
+      message: 'A teammate accepted your workspace invitation.',
+      sourceId: acceptedInvitationId,
+    })
     response.status(200).json({ success: true, message: 'Workspace invitation accepted.' })
   } else if (outcome.value === 'not_found') {
     response.status(404).json({ success: false, message: 'Invitation was not found.' })
@@ -457,6 +475,8 @@ export const leaveWorkspace: RequestHandler<
 
     workspace.members.splice(memberIndex, 1)
     await workspace.save()
+    publishWorkspaceEvent(workspace.id, 'workspace:memberRemoved', { workspaceId: workspace.id, userId: authenticatedUser.userId })
+    await revokeWorkspaceSocketAccess(workspace.id, authenticatedUser.userId)
     response.status(200).json({ success: true, message: 'You left the workspace.' })
   } catch (error) {
     if (error instanceof mongoose.Error.ValidationError) {
@@ -657,6 +677,14 @@ export const createWorkspace: RequestHandler<
       visibility,
     })
     await workspace.save()
+    publishWorkspaceCreatedToUser(authenticatedUser.userId, {
+      id: workspace.id,
+      name: workspace.name,
+      description: workspace.description ?? null,
+      visibility: workspace.visibility,
+      createdAt: workspace.createdAt,
+      updatedAt: workspace.updatedAt,
+    })
 
     response.status(201).json({
       success: true,

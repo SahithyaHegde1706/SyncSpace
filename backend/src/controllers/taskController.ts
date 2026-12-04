@@ -5,6 +5,8 @@ import Task, { type TaskDocument, type TaskPriority, type TaskStatus } from '../
 import User from '../models/User.js'
 import type { WorkspaceDocument } from '../models/Workspace.js'
 import { canManageWorkspace, getWorkspaceAccess } from '../services/workspaceAccess.js'
+import { publishTaskDeleted, publishTaskEvent } from '../realtime/socketServer.js'
+import { recordActivity } from '../services/activityService.js'
 
 const statuses: TaskStatus[] = ['todo', 'in-progress', 'in-review', 'completed']
 const priorities: TaskPriority[] = ['low', 'medium', 'high', 'urgent']
@@ -144,6 +146,29 @@ export const createTask: RequestHandler = async (request, response) => {
     applyFields(task, request.body)
     if (task.status === 'completed') task.completedAt = new Date()
     await task.save()
+    const taskPayload = { task: publicTask(task), taskId: task.id, projectId: access.project.id, workspaceId: access.workspace.id }
+    publishTaskEvent('task:created', taskPayload)
+    if (task.assignees.length) publishTaskEvent('task:assigned', taskPayload)
+    await recordActivity({
+      actorId: request.auth!.userId,
+      recipientIds: access.workspace.members.map((member) => member.user.toString()),
+      workspaceId: access.workspace.id,
+      projectId: access.project.id,
+      taskId: task.id,
+      type: 'task-created',
+      message: `Created task “${task.title}”.`,
+      sourceId: task.id,
+    })
+    if (task.assignees.length) await recordActivity({
+      actorId: request.auth!.userId,
+      recipientIds: task.assignees.map((id) => id.toString()),
+      workspaceId: access.workspace.id,
+      projectId: access.project.id,
+      taskId: task.id,
+      type: 'task-assigned',
+      message: `Assigned you to “${task.title}”.`,
+      sourceId: task.id,
+    })
     return response.status(201).json({ success: true, task: publicTask(task) })
   } catch (error) {
     if (validationError(error)) return fail(response, 400, 'Task data is invalid.')
@@ -229,12 +254,54 @@ export const updateTask: RequestHandler = async (request, response) => {
       return fail(response, 400, 'Every assignee must be an existing member of this workspace.')
     }
     const previousStatus = access.task.status
+    const previousAssignees = access.task.assignees.map((id) => id.toString())
+    const previousAssigneeKey = [...previousAssignees].sort().join(',')
     applyFields(access.task, request.body)
     if (request.body.status !== undefined) {
       if (access.task.status === 'completed' && (previousStatus !== 'completed' || !access.task.completedAt)) access.task.completedAt = new Date()
       if (access.task.status !== 'completed') access.task.completedAt = undefined
     }
     await access.task.save()
+    const taskPayload = { task: publicTask(access.task), taskId: access.task.id, projectId: access.project.id, workspaceId: access.workspace.id }
+    publishTaskEvent('task:updated', taskPayload)
+    if (previousStatus !== access.task.status) {
+      publishTaskEvent('task:statusChanged', taskPayload)
+      await recordActivity({
+        actorId: request.auth!.userId,
+        recipientIds: [...access.task.assignees.map((id) => id.toString()), access.task.createdBy.toString()],
+        workspaceId: access.workspace.id,
+        projectId: access.project.id,
+        taskId: access.task.id,
+        type: 'task-status-changed',
+        message: `Changed the status of “${access.task.title}” to ${access.task.status.replace('-', ' ')}.`,
+        sourceId: `${access.task.id}:${access.task.updatedAt.toISOString()}`,
+      })
+    }
+    const currentAssignees = access.task.assignees.map((id) => id.toString())
+    if (previousAssigneeKey !== [...currentAssignees].sort().join(',')) {
+      publishTaskEvent('task:assigned', taskPayload)
+      await recordActivity({
+        actorId: request.auth!.userId,
+        recipientIds: currentAssignees.filter((id) => !previousAssignees.includes(id)),
+        workspaceId: access.workspace.id,
+        projectId: access.project.id,
+        taskId: access.task.id,
+        type: 'task-assigned',
+        message: `Assigned you to “${access.task.title}”.`,
+        sourceId: `${access.task.id}:${access.task.updatedAt.toISOString()}`,
+      })
+    }
+    const generalFieldsChanged = Object.keys(request.body).some((key) => key !== 'status' && key !== 'assignees')
+    if (generalFieldsChanged) await recordActivity({
+      actorId: request.auth!.userId,
+      recipientIds: [...access.task.assignees.map((id) => id.toString()), access.task.createdBy.toString()],
+      workspaceId: access.workspace.id,
+      projectId: access.project.id,
+      taskId: access.task.id,
+      type: 'task-updated',
+      message: `Updated task “${access.task.title}”.`,
+      sourceId: `${access.task.id}:${access.task.updatedAt.toISOString()}`,
+    })
     return response.status(200).json({ success: true, task: publicTask(access.task) })
   } catch (error) {
     if (validationError(error)) return fail(response, 400, 'Task data is invalid.')
@@ -250,6 +317,7 @@ export const deleteTask: RequestHandler = async (request, response) => {
     if ('error' in access) return taskAccessFailure(response, access.error)
     if (!canManageWorkspace(access.role)) return fail(response, 403, 'Only workspace owners and admins can delete tasks.')
     await access.task.deleteOne()
+    publishTaskDeleted({ taskId: access.task.id, projectId: access.project.id, workspaceId: access.workspace.id })
     return response.status(200).json({ success: true, message: 'Task deleted successfully.' })
   } catch {
     return fail(response, 500, 'Unable to delete task.')
