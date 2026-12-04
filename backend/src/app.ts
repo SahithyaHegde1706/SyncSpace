@@ -1,6 +1,7 @@
 import cors from 'cors'
 import express, { type ErrorRequestHandler } from 'express'
 import authRoutes from './routes/authRoutes.js'
+import projectRoutes from './routes/projectRoutes.js'
 import workspaceRoutes from './routes/workspaceRoutes.js'
 
 const app = express()
@@ -11,6 +12,7 @@ app.use(cors({ origin: frontendOrigin }))
 app.use(express.json())
 app.use('/api/auth', authRoutes)
 app.use('/api/workspaces', workspaceRoutes)
+app.use('/api/projects', projectRoutes)
 
 app.get('/api/health', (_request, response) => {
   response.status(200).json({

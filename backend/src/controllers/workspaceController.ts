@@ -8,6 +8,7 @@ import Workspace, {
   type WorkspaceMembership,
   type WorkspaceVisibility,
 } from '../models/Workspace.js'
+import { canManageWorkspace, getWorkspaceAccess } from '../services/workspaceAccess.js'
 
 interface WorkspaceCreateBody {
   name?: unknown
@@ -145,17 +146,6 @@ function isDuplicateKeyError(error: unknown): boolean {
   )
 }
 
-async function findWorkspaceAdmin(workspaceId: string, userId: string) {
-  const workspace = await Workspace.findById(workspaceId)
-  if (!workspace) return { workspace: null, authorized: false }
-
-  const membership = workspace.members.find((member) => member.user.toString() === userId)
-  return {
-    workspace,
-    authorized: membership?.role === 'owner' || membership?.role === 'admin',
-  }
-}
-
 export const inviteWorkspaceMember: RequestHandler<
   { workspaceId: string },
   InvitationResponse | ErrorResponse,
@@ -196,12 +186,12 @@ export const inviteWorkspaceMember: RequestHandler<
   }
 
   try {
-    const { workspace, authorized } = await findWorkspaceAdmin(workspaceId, authenticatedUser.userId)
+    const { workspace, role } = await getWorkspaceAccess(workspaceId, authenticatedUser.userId)
     if (!workspace) {
       response.status(404).json({ success: false, message: 'Workspace was not found.' })
       return
     }
-    if (!authorized) {
+    if (!canManageWorkspace(role)) {
       response.status(403).json({ success: false, message: 'Only workspace owners and admins can invite members.' })
       return
     }
@@ -395,12 +385,12 @@ export const revokeWorkspaceInvitation: RequestHandler<
   }
 
   try {
-    const { workspace, authorized } = await findWorkspaceAdmin(workspaceId, authenticatedUser.userId)
+    const { workspace, role } = await getWorkspaceAccess(workspaceId, authenticatedUser.userId)
     if (!workspace) {
       response.status(404).json({ success: false, message: 'Workspace was not found.' })
       return
     }
-    if (!authorized) {
+    if (!canManageWorkspace(role)) {
       response.status(403).json({ success: false, message: 'Only workspace owners and admins can revoke invitations.' })
       return
     }
