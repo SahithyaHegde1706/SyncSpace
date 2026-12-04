@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type InputHTMLAttributes } from 'react'
-import { ApiError, login, signup } from '../lib/api'
+import { ApiError } from '../lib/api'
+import { useAuth } from '../contexts/useAuth'
 import { SyncSpaceLogo } from './SyncSpaceLogo'
 
 type AuthMode = 'signup' | 'login'
@@ -86,13 +87,13 @@ function getErrorMessage(error: unknown) {
 
 export function AuthPage({ mode, onNavigate }: AuthPageProps) {
   const isSignup = mode === 'signup'
+  const { login, signup } = useAuth()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [apiError, setApiError] = useState('')
-  const [successMessage, setSuccessMessage] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const validate = (): FieldErrors => {
@@ -114,15 +115,16 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
     const nextErrors = validate()
     setErrors(nextErrors)
     setApiError('')
-    setSuccessMessage('')
     if (Object.keys(nextErrors).length > 0) return
 
     setIsSubmitting(true)
     try {
-      const response = isSignup
-        ? await signup({ name: name.trim(), email: email.trim(), password })
-        : await login({ email: email.trim(), password })
-      setSuccessMessage(response.message)
+      if (isSignup) {
+        await signup({ name: name.trim(), email: email.trim(), password })
+      } else {
+        await login({ email: email.trim(), password })
+      }
+      onNavigate('/dashboard')
     } catch (error) {
       setApiError(getErrorMessage(error))
     } finally {
@@ -250,12 +252,6 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
                   {apiError}
                 </p>
               )}
-              {successMessage && (
-                <p role="status" className="rounded-xl border border-[#cfe0cf] bg-[#f1f7ef] px-4 py-3 text-sm text-[#285d38]">
-                  {successMessage}
-                </p>
-              )}
-
               <button
                 type="submit"
                 disabled={isSubmitting}

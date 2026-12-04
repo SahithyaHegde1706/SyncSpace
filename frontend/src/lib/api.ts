@@ -79,6 +79,16 @@ export interface AuthUser {
   email: string
 }
 
+export interface CurrentUser extends AuthUser {
+  avatar: string | null
+  bio: string | null
+}
+
+export interface CurrentUserResponse {
+  success: true
+  user: CurrentUser
+}
+
 export interface SignupRequest {
   name: string
   email: string
@@ -114,5 +124,12 @@ export function login(input: LoginRequest): Promise<LoginResponse> {
   return apiRequest<LoginResponse>('/auth/login', {
     method: 'POST',
     body: input,
+  })
+}
+
+export function getCurrentUser(token: string, signal?: AbortSignal): Promise<CurrentUserResponse> {
+  return apiRequest<CurrentUserResponse>('/auth/me', {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
   })
 }
