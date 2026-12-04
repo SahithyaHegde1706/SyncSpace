@@ -1,5 +1,11 @@
 import { createContext } from 'react'
-import type { CurrentUser, LoginRequest, SignupRequest } from '../lib/api'
+import type {
+  CurrentUser,
+  LoginRequest,
+  ProfileUpdateRequest,
+  ProfileUpdateResponse,
+  SignupRequest,
+} from '../lib/api'
 
 export interface AuthContextValue {
   user: CurrentUser | null
@@ -7,6 +13,8 @@ export interface AuthContextValue {
   isAuthenticated: boolean
   login: (input: LoginRequest) => Promise<void>
   signup: (input: SignupRequest) => Promise<void>
+  refreshUser: () => Promise<CurrentUser>
+  updateProfile: (input: ProfileUpdateRequest) => Promise<ProfileUpdateResponse>
   logout: () => void
 }
 

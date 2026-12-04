@@ -4,6 +4,7 @@ import { DashboardPage } from './components/DashboardPage'
 import { HeroSection } from './components/HeroSection'
 import { LandingSections } from './components/LandingSections'
 import { Navbar, type AuthModalIntent } from './components/Navbar'
+import { ProfilePage } from './components/ProfilePage'
 import { useAuth } from './contexts/useAuth'
 
 function RouteLoading() {
@@ -41,10 +42,14 @@ function App() {
 
   const route = pathname.replace(/\/+$/, '') || '/'
 
-  if (route === '/dashboard') {
+  if (route === '/dashboard' || route === '/profile') {
     if (isLoading) return <RouteLoading />
     if (!isAuthenticated) return <RouteRedirect to="/login" navigate={navigate} />
-    return <DashboardPage onLogout={() => { logout(); navigate('/login', true) }} />
+    if (route === '/profile') return <ProfilePage onNavigate={navigate} />
+    return <DashboardPage
+      onLogout={() => { logout(); navigate('/login', true) }}
+      onNavigate={navigate}
+    />
   }
 
   if (route === '/signup' || route === '/login') {

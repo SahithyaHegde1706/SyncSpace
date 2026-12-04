@@ -89,6 +89,18 @@ export interface CurrentUserResponse {
   user: CurrentUser
 }
 
+export interface ProfileUpdateRequest {
+  name?: string
+  bio?: string
+  avatar?: string
+}
+
+export interface ProfileUpdateResponse {
+  success: true
+  message: string
+  user: CurrentUser
+}
+
 export interface SignupRequest {
   name: string
   email: string
@@ -131,5 +143,16 @@ export function getCurrentUser(token: string, signal?: AbortSignal): Promise<Cur
   return apiRequest<CurrentUserResponse>('/auth/me', {
     headers: { Authorization: `Bearer ${token}` },
     signal,
+  })
+}
+
+export function updateProfile(
+  token: string,
+  input: ProfileUpdateRequest,
+): Promise<ProfileUpdateResponse> {
+  return apiRequest<ProfileUpdateResponse>('/auth/profile', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+    body: input,
   })
 }

@@ -11,8 +11,11 @@ import {
   getCurrentUser,
   login as loginRequest,
   signup as signupRequest,
+  updateProfile as updateProfileRequest,
   type CurrentUser,
   type LoginRequest,
+  type ProfileUpdateRequest,
+  type ProfileUpdateResponse,
   type SignupRequest,
 } from '../lib/api'
 
@@ -103,14 +106,35 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setUser(null)
   }, [])
 
+  const refreshUser = useCallback(async () => {
+    if (!token) throw new ApiError('Please sign in to view your profile.', 401)
+    try {
+      const response = await getCurrentUser(token)
+      setUser(response.user)
+      return response.user
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) logout()
+      throw error
+    }
+  }, [token, logout])
+
+  const updateProfile = useCallback(async (input: ProfileUpdateRequest): Promise<ProfileUpdateResponse> => {
+    if (!token) throw new ApiError('Please sign in to update your profile.', 401)
+    const response = await updateProfileRequest(token, input)
+    setUser(response.user)
+    return response
+  }, [token])
+
   const value = useMemo<AuthContextValue>(() => ({
     user,
     isLoading,
     isAuthenticated: Boolean(user && token),
     login,
     signup,
+    refreshUser,
+    updateProfile,
     logout,
-  }), [user, token, isLoading, login, signup, logout])
+  }), [user, token, isLoading, login, signup, refreshUser, updateProfile, logout])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
