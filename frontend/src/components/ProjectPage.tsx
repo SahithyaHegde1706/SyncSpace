@@ -8,6 +8,7 @@ import {
 } from '../lib/api'
 import { useAuth } from '../contexts/useAuth'
 import { WorkspaceLayout } from './WorkspaceLayout'
+import { TaskBoard } from './TaskBoard'
 
 interface ProjectPageProps {
   projectId: string
@@ -121,23 +122,7 @@ export function ProjectPage({ projectId, onLogout, onNavigate }: ProjectPageProp
             </div>
           </section>
 
-          <section className="rounded-[1.6rem] border border-dashed border-[#cbd8c9] bg-[#fffefa]/75 p-6 sm:p-8">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <p className="text-[10px] font-semibold tracking-[0.16em] text-[#8a988a] uppercase">Next up</p>
-                <h2 className="font-display mt-1 text-xl font-semibold tracking-[-0.025em]">Tasks</h2>
-                <p className="mt-2 max-w-xl text-sm leading-6 text-[#7b887b]">Task planning for this project will live here. Your workspace and project details are ready for the team.</p>
-              </div>
-              <span className="rounded-full border border-[#e2e8df] bg-white px-3 py-1.5 text-[10px] font-semibold tracking-wide text-[#829082] uppercase">Coming soon</span>
-            </div>
-            <div className="mt-6 grid gap-3 sm:grid-cols-3">
-              {['Plan the next step', 'Assign an owner', 'Track progress'].map((item, index) => (
-                <div key={item} className="flex items-center gap-3 rounded-xl bg-[#f7f8f2] px-4 py-3 text-sm text-[#879287]">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#d8e1d5] text-[10px] text-[#749078]">{index + 1}</span>{item}
-                </div>
-              ))}
-            </div>
-          </section>
+          <TaskBoard projectId={project.id} members={workspace.members} onUnauthorized={() => { logout(); onNavigate('/login') }} />
         </div>
       ) : null}
     </WorkspaceLayout>

@@ -278,6 +278,51 @@ export interface ProjectCreateResponse {
   project: ProjectSummary
 }
 
+export type TaskStatus = 'todo' | 'in-progress' | 'in-review' | 'completed'
+export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
+
+export interface TaskSummary {
+  id: string
+  title: string
+  description: string | null
+  project: string
+  createdBy: string
+  assignees: string[]
+  status: TaskStatus
+  priority: TaskPriority
+  startDate: string | null
+  dueDate: string | null
+  completedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TaskInput {
+  title?: string
+  description?: string
+  assignees?: string[]
+  status?: TaskStatus
+  priority?: TaskPriority
+  startDate?: string
+  dueDate?: string
+}
+
+export interface TaskListResponse {
+  success: true
+  tasks: TaskSummary[]
+}
+
+export interface TaskResponse {
+  success: true
+  message?: string
+  task: TaskSummary
+}
+
+export interface TaskDeleteResponse {
+  success: true
+  message: string
+}
+
 export function getWorkspaces(signal?: AbortSignal): Promise<WorkspaceListResponse> {
   return authenticatedApiRequest<WorkspaceListResponse>('/workspaces', { signal })
 }
@@ -307,4 +352,28 @@ export function createProject(workspaceId: string, input: ProjectCreateInput): P
 
 export function getProject(projectId: string, signal?: AbortSignal): Promise<ProjectDetailResponse> {
   return authenticatedApiRequest<ProjectDetailResponse>(`/projects/${encodeURIComponent(projectId)}`, { signal })
+}
+
+export function getProjectTasks(projectId: string, filters: { priority?: TaskPriority; assignee?: string } = {}, signal?: AbortSignal): Promise<TaskListResponse> {
+  const query = new URLSearchParams()
+  if (filters.priority) query.set('priority', filters.priority)
+  if (filters.assignee) query.set('assignee', filters.assignee)
+  const suffix = query.size ? `?${query.toString()}` : ''
+  return authenticatedApiRequest<TaskListResponse>(`/projects/${encodeURIComponent(projectId)}/tasks${suffix}`, { signal })
+}
+
+export function createTask(projectId: string, input: TaskInput): Promise<TaskResponse> {
+  return authenticatedApiRequest<TaskResponse>(`/projects/${encodeURIComponent(projectId)}/tasks`, { method: 'POST', body: input })
+}
+
+export function getTask(taskId: string, signal?: AbortSignal): Promise<TaskResponse> {
+  return authenticatedApiRequest<TaskResponse>(`/tasks/${encodeURIComponent(taskId)}`, { signal })
+}
+
+export function updateTask(taskId: string, input: TaskInput): Promise<TaskResponse> {
+  return authenticatedApiRequest<TaskResponse>(`/tasks/${encodeURIComponent(taskId)}`, { method: 'PATCH', body: input })
+}
+
+export function deleteTask(taskId: string): Promise<TaskDeleteResponse> {
+  return authenticatedApiRequest<TaskDeleteResponse>(`/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' })
 }
