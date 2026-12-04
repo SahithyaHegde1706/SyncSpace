@@ -1,7 +1,9 @@
 import type { RequestHandler } from 'express'
 import type { ParamsDictionary } from 'express-serve-static-core'
+import { createHash, randomBytes } from 'node:crypto'
 import mongoose, { Types } from 'mongoose'
 import User from '../models/User.js'
+import WorkspaceInvitation from '../models/WorkspaceInvitation.js'
 import Workspace, {
   type WorkspaceMembership,
   type WorkspaceVisibility,
@@ -95,9 +97,387 @@ interface WorkspaceDetailResponse {
   workspace: WorkspaceSummary
 }
 
+interface InvitationCreateBody {
+  email?: unknown
+}
+
+interface InvitationAcceptBody {
+  token?: unknown
+}
+
+interface InvitationResponse {
+  success: true
+  message: string
+  invitation: {
+    id: string
+    workspaceId: string
+    email: string
+    status: 'pending'
+    expiresAt: Date
+  }
+  token?: string
+}
+
+interface ActionResponse {
+  success: true
+  message: string
+}
+
+type InvitationActionResponse = ActionResponse | ErrorResponse
+
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const invitationLifetimeMilliseconds = 7 * 24 * 60 * 60 * 1000
+
 const allowedFields = new Set(['name', 'description', 'visibility'])
 const validVisibilities = new Set<WorkspaceVisibility>(['private', 'public'])
 const publicUserFields = 'name email avatar bio'
+
+function invitationTokenHash(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 11000
+  )
+}
+
+async function findWorkspaceAdmin(workspaceId: string, userId: string) {
+  const workspace = await Workspace.findById(workspaceId)
+  if (!workspace) return { workspace: null, authorized: false }
+
+  const membership = workspace.members.find((member) => member.user.toString() === userId)
+  return {
+    workspace,
+    authorized: membership?.role === 'owner' || membership?.role === 'admin',
+  }
+}
+
+export const inviteWorkspaceMember: RequestHandler<
+  { workspaceId: string },
+  InvitationResponse | ErrorResponse,
+  InvitationCreateBody
+> = async (request, response) => {
+  const authenticatedUser = request.auth
+  if (!authenticatedUser) {
+    response.status(401).json({ success: false, message: 'Authentication is required.' })
+    return
+  }
+
+  const { workspaceId } = request.params
+  if (!mongoose.isObjectIdOrHexString(workspaceId)) {
+    response.status(400).json({ success: false, message: 'Workspace ID is invalid.' })
+    return
+  }
+
+  const body: unknown = request.body
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    response.status(400).json({ success: false, message: 'An invitation email is required.' })
+    return
+  }
+
+  const values = body as Record<string, unknown>
+  if (Object.keys(values).some((field) => field !== 'email')) {
+    response.status(400).json({ success: false, message: 'Only an email address can be provided.' })
+    return
+  }
+  if (typeof values.email !== 'string' || !values.email.trim()) {
+    response.status(400).json({ success: false, message: 'A valid email address is required.' })
+    return
+  }
+
+  const email = values.email.trim().toLowerCase()
+  if (email.length > 254 || !emailPattern.test(email)) {
+    response.status(400).json({ success: false, message: 'Enter a valid email address.' })
+    return
+  }
+
+  try {
+    const { workspace, authorized } = await findWorkspaceAdmin(workspaceId, authenticatedUser.userId)
+    if (!workspace) {
+      response.status(404).json({ success: false, message: 'Workspace was not found.' })
+      return
+    }
+    if (!authorized) {
+      response.status(403).json({ success: false, message: 'Only workspace owners and admins can invite members.' })
+      return
+    }
+
+    const existingUser = await User.findOne({ email }).select('_id')
+    if (
+      existingUser &&
+      workspace.members.some((member) => member.user.toString() === existingUser.id)
+    ) {
+      response.status(409).json({ success: false, message: 'This user is already a workspace member.' })
+      return
+    }
+
+    const now = new Date()
+    await WorkspaceInvitation.updateMany(
+      { workspace: workspace._id, email, status: 'pending', expiresAt: { $lte: now } },
+      { $set: { status: 'expired' } },
+    )
+
+    const token = randomBytes(32).toString('base64url')
+    const expiresAt = new Date(now.getTime() + invitationLifetimeMilliseconds)
+    const invitation = new WorkspaceInvitation({
+      workspace: workspace._id,
+      email,
+      invitedBy: authenticatedUser.userId,
+      tokenHash: invitationTokenHash(token),
+      expiresAt,
+    })
+    await invitation.save()
+    const includeDevelopmentToken = process.env.NODE_ENV !== 'production'
+
+    response.status(201).json({
+      success: true,
+      message: includeDevelopmentToken
+        ? 'Invitation created. Email delivery is not configured; share the token securely.'
+        : 'Invitation created. Email delivery is not configured.',
+      invitation: {
+        id: invitation.id,
+        workspaceId: workspace.id,
+        email: invitation.email,
+        status: 'pending',
+        expiresAt: invitation.expiresAt,
+      },
+      ...(includeDevelopmentToken ? { token } : {}),
+    })
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      response.status(409).json({ success: false, message: 'A pending invitation already exists for this email.' })
+      return
+    }
+    if (error instanceof mongoose.Error.ValidationError) {
+      response.status(400).json({ success: false, message: 'Invitation data is invalid.' })
+      return
+    }
+
+    console.error('Workspace invitation creation failed:', error)
+    response.status(500).json({ success: false, message: 'Unable to create the invitation right now.' })
+  }
+}
+
+export const acceptWorkspaceInvitation: RequestHandler<
+  ParamsDictionary,
+  InvitationActionResponse,
+  InvitationAcceptBody
+> = async (request, response) => {
+  const authenticatedUser = request.auth
+  if (!authenticatedUser) {
+    response.status(401).json({ success: false, message: 'Authentication is required.' })
+    return
+  }
+
+  const body: unknown = request.body
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    response.status(400).json({ success: false, message: 'An invitation token is required.' })
+    return
+  }
+
+  const values = body as Record<string, unknown>
+  if (Object.keys(values).some((field) => field !== 'token')) {
+    response.status(400).json({ success: false, message: 'Only an invitation token can be provided.' })
+    return
+  }
+  if (typeof values.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(values.token)) {
+    response.status(400).json({ success: false, message: 'A valid invitation token is required.' })
+    return
+  }
+
+  const tokenHash = invitationTokenHash(values.token)
+  const session = await mongoose.startSession()
+  type AcceptOutcome =
+    | 'accepted'
+    | 'not_found'
+    | 'processed'
+    | 'expired'
+    | 'wrong_email'
+    | 'user_missing'
+    | 'workspace_missing'
+    | 'already_member'
+  const outcome: { value: AcceptOutcome } = { value: 'not_found' }
+
+  try {
+    await session.withTransaction(async () => {
+      const invitation = await WorkspaceInvitation.findOne({ tokenHash }).session(session)
+      if (!invitation) {
+        outcome.value = 'not_found'
+        return
+      }
+      if (invitation.status !== 'pending') {
+        outcome.value = 'processed'
+        return
+      }
+      if (invitation.expiresAt.getTime() <= Date.now()) {
+        invitation.status = 'expired'
+        await invitation.save({ session })
+        outcome.value = 'expired'
+        return
+      }
+
+      const user = await User.findById(authenticatedUser.userId).select('email').session(session)
+      if (!user) {
+        outcome.value = 'user_missing'
+        return
+      }
+      if (user.email !== invitation.email) {
+        outcome.value = 'wrong_email'
+        return
+      }
+
+      const workspace = await Workspace.findById(invitation.workspace).session(session)
+      if (!workspace) {
+        outcome.value = 'workspace_missing'
+        return
+      }
+      if (workspace.members.some((member) => member.user.toString() === authenticatedUser.userId)) {
+        outcome.value = 'already_member'
+        return
+      }
+
+      workspace.members.push({
+        user: new Types.ObjectId(authenticatedUser.userId),
+        role: 'member',
+        joinedAt: new Date(),
+      })
+      await workspace.save({ session })
+
+      invitation.status = 'accepted'
+      await invitation.save({ session })
+      outcome.value = 'accepted'
+    })
+  } catch (error) {
+    console.error('Workspace invitation acceptance failed:', error)
+    response.status(500).json({ success: false, message: 'Unable to accept the invitation right now.' })
+    return
+  } finally {
+    await session.endSession()
+  }
+
+  if (outcome.value === 'accepted') {
+    response.status(200).json({ success: true, message: 'Workspace invitation accepted.' })
+  } else if (outcome.value === 'not_found') {
+    response.status(404).json({ success: false, message: 'Invitation was not found.' })
+  } else if (outcome.value === 'processed') {
+    response.status(409).json({ success: false, message: 'Invitation is no longer pending.' })
+  } else if (outcome.value === 'expired') {
+    response.status(410).json({ success: false, message: 'Invitation has expired.' })
+  } else if (outcome.value === 'wrong_email') {
+    response.status(403).json({ success: false, message: 'Invitation email does not match the authenticated user.' })
+  } else if (outcome.value === 'user_missing') {
+    response.status(401).json({ success: false, message: 'Authenticated user was not found.' })
+  } else if (outcome.value === 'workspace_missing') {
+    response.status(404).json({ success: false, message: 'Workspace was not found.' })
+  } else {
+    response.status(409).json({ success: false, message: 'User is already a workspace member.' })
+  }
+}
+
+export const revokeWorkspaceInvitation: RequestHandler<
+  { workspaceId: string; invitationId: string },
+  InvitationActionResponse
+> = async (request, response) => {
+  const authenticatedUser = request.auth
+  if (!authenticatedUser) {
+    response.status(401).json({ success: false, message: 'Authentication is required.' })
+    return
+  }
+
+  const { workspaceId, invitationId } = request.params
+  if (!mongoose.isObjectIdOrHexString(workspaceId) || !mongoose.isObjectIdOrHexString(invitationId)) {
+    response.status(400).json({ success: false, message: 'Workspace or invitation ID is invalid.' })
+    return
+  }
+
+  try {
+    const { workspace, authorized } = await findWorkspaceAdmin(workspaceId, authenticatedUser.userId)
+    if (!workspace) {
+      response.status(404).json({ success: false, message: 'Workspace was not found.' })
+      return
+    }
+    if (!authorized) {
+      response.status(403).json({ success: false, message: 'Only workspace owners and admins can revoke invitations.' })
+      return
+    }
+
+    const invitation = await WorkspaceInvitation.findOne({ _id: invitationId, workspace: workspace._id })
+    if (!invitation) {
+      response.status(404).json({ success: false, message: 'Invitation was not found.' })
+      return
+    }
+    if (invitation.status !== 'pending') {
+      response.status(409).json({ success: false, message: 'Invitation is no longer pending.' })
+      return
+    }
+    if (invitation.expiresAt.getTime() <= Date.now()) {
+      invitation.status = 'expired'
+      await invitation.save()
+      response.status(410).json({ success: false, message: 'Invitation has expired.' })
+      return
+    }
+
+    invitation.status = 'revoked'
+    await invitation.save()
+    response.status(200).json({ success: true, message: 'Invitation revoked.' })
+  } catch (error) {
+    console.error('Workspace invitation revocation failed:', error)
+    response.status(500).json({ success: false, message: 'Unable to revoke the invitation right now.' })
+  }
+}
+
+export const leaveWorkspace: RequestHandler<
+  { workspaceId: string },
+  InvitationActionResponse
+> = async (request, response) => {
+  const authenticatedUser = request.auth
+  if (!authenticatedUser) {
+    response.status(401).json({ success: false, message: 'Authentication is required.' })
+    return
+  }
+
+  const { workspaceId } = request.params
+  if (!mongoose.isObjectIdOrHexString(workspaceId)) {
+    response.status(400).json({ success: false, message: 'Workspace ID is invalid.' })
+    return
+  }
+
+  try {
+    const workspace = await Workspace.findById(workspaceId)
+    if (!workspace) {
+      response.status(404).json({ success: false, message: 'Workspace was not found.' })
+      return
+    }
+
+    const memberIndex = workspace.members.findIndex(
+      (member) => member.user.toString() === authenticatedUser.userId,
+    )
+    if (memberIndex < 0) {
+      response.status(403).json({ success: false, message: 'You are not a member of this workspace.' })
+      return
+    }
+    if (workspace.owner.toString() === authenticatedUser.userId) {
+      response.status(409).json({ success: false, message: 'Workspace owners cannot leave before transferring ownership.' })
+      return
+    }
+
+    workspace.members.splice(memberIndex, 1)
+    await workspace.save()
+    response.status(200).json({ success: true, message: 'You left the workspace.' })
+  } catch (error) {
+    if (error instanceof mongoose.Error.ValidationError) {
+      response.status(400).json({ success: false, message: 'Workspace membership is invalid.' })
+      return
+    }
+
+    console.error('Leaving workspace failed:', error)
+    response.status(500).json({ success: false, message: 'Unable to leave the workspace right now.' })
+  }
+}
 
 function toPublicUser(user: PublicUserSummary | null): PublicUserSummaryResponse | null {
   if (!user) return null
