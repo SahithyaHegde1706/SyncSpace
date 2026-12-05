@@ -3,15 +3,32 @@ export const AUTH_SESSION_TOKEN_KEY = 'syncspace.session-token'
 
 export class ApiError extends Error {
   readonly status: number | undefined
+  readonly code: string | undefined
+  readonly retryable: boolean
+  readonly retryAfterSeconds: number | undefined
 
   constructor(
     message: string,
     status?: number,
     options?: ErrorOptions,
+    metadata?: { code?: string; retryable?: boolean; retryAfterSeconds?: number },
   ) {
     super(message, options)
     this.name = 'ApiError'
     this.status = status
+    this.code = metadata?.code
+    this.retryable = metadata?.retryable ?? (status === undefined || status === 429 || status === 503 || status === 504)
+    this.retryAfterSeconds = metadata?.retryAfterSeconds
+  }
+}
+
+function apiErrorMetadata(payload: unknown): { code?: string; retryable?: boolean; retryAfterSeconds?: number } {
+  if (typeof payload !== 'object' || payload === null || !('error' in payload) || typeof payload.error !== 'object' || payload.error === null) return {}
+  const error = payload.error as Record<string, unknown>
+  return {
+    ...(typeof error.code === 'string' ? { code: error.code } : {}),
+    ...(typeof error.retryable === 'boolean' ? { retryable: error.retryable } : {}),
+    ...(typeof error.retryAfterSeconds === 'number' && Number.isFinite(error.retryAfterSeconds) ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
   }
 }
 
@@ -59,7 +76,7 @@ export async function apiRequest<T>(
       typeof payload === 'object' && payload !== null && 'message' in payload && typeof payload.message === 'string'
         ? payload.message
         : `API request failed with status ${response.status}.`
-    throw new ApiError(message, response.status)
+    throw new ApiError(message, response.status, undefined, apiErrorMetadata(payload))
   }
 
   return payload as T
@@ -263,6 +280,90 @@ export interface ProjectDetailResponse {
   project: ProjectSummary
 }
 
+export interface ProjectReportFinding { text: string; taskIds: string[] }
+export interface ProjectReportMetrics {
+  totalTasks: number
+  completedTasks: number
+  pendingTasks: number
+  inProgressTasks: number
+  overdueTasks: number
+  completionPercentage: number
+  statusDistribution: Record<string, number>
+  priorityDistribution: Record<string, number>
+  assignedTasks: number
+  unassignedTasks: number
+  assigneeDistribution: Array<{ assignee: string; taskCount: number }>
+  upcomingDeadlines: Array<{ id: string; title: string; dueDate: string | null; status: string }>
+  recentlyCompleted: Array<{ id: string; title: string; completedAt: string | null; status: string }>
+  tasksWithoutAssignees: Array<{ id: string; title: string; dueDate: string | null; status: string }>
+  missingDeadlineTasks: Array<{ id: string; title: string; dueDate: string | null; status: string }>
+  overdueDeadlineTasks: Array<{ id: string; title: string; dueDate: string | null; status: string }>
+  missingDeadlines: number
+  overdueDeadlines: number
+}
+export interface ProjectProgressReportContent {
+  executiveSummary: string
+  overallProgress: string
+  completedWork: ProjectReportFinding[]
+  workInProgress: ProjectReportFinding[]
+  pendingWork: ProjectReportFinding[]
+  risksAndBlockers: ProjectReportFinding[]
+  upcomingDeadlines: ProjectReportFinding[]
+  recommendedPriorities: ProjectReportFinding[]
+}
+export interface ProjectProgressReportRecord {
+  id: string
+  generatedBy: string
+  generatedAt: string
+  snapshotAt: string
+  metrics: ProjectReportMetrics
+  report: ProjectProgressReportContent
+  stale: boolean
+}
+export interface ProjectProgressReportListResponse { success: true; currentMetrics: ProjectReportMetrics; currentSnapshotAt: string; reports: ProjectProgressReportRecord[] }
+export interface ProjectProgressReportResponse { success: true; report: ProjectProgressReportRecord; model?: string; usage?: { promptTokens?: number; responseTokens?: number; totalTokens?: number } }
+
+export type MeetingNoteSource = 'workspace' | 'project'
+export type MeetingNotePriority = TaskPriority
+export interface MeetingNotePoint { id: string; text: string; evidence: string; sourceMessageIds: string[] }
+export interface MeetingNoteDecision extends MeetingNotePoint { kind: 'confirmed' | 'proposed' }
+export interface MeetingNoteActionItem extends MeetingNotePoint {
+  title: string
+  description: string
+  assigneeId: string | null
+  assigneeName: string | null
+  dueDate: string | null
+  priority: MeetingNotePriority | null
+  taskId: string | null
+}
+export interface MeetingNoteRecord {
+  id: string
+  workspaceId: string
+  projectId: string | null
+  source: MeetingNoteSource
+  createdBy: string
+  title: string
+  meetingDate: string | null
+  overview: string
+  discussionPoints: MeetingNotePoint[]
+  decisions: MeetingNoteDecision[]
+  actionItems: MeetingNoteActionItem[]
+  unresolvedQuestions: MeetingNotePoint[]
+  followUpTopics: MeetingNotePoint[]
+  sourceMessageIds: string[]
+  createdAt: string
+  updatedAt: string
+}
+export interface MeetingNotesGenerateInput { source: MeetingNoteSource; projectId?: string; title?: string; meetingDate?: string | null }
+export interface MeetingNotesGenerateResponse {
+  success: true
+  notes: Omit<MeetingNoteRecord, 'id' | 'workspaceId' | 'createdBy' | 'createdAt' | 'updatedAt'> & { analyzedMessageCount: number; totalMessageCount: number; isPartial: boolean }
+  model?: string
+  usage?: { promptTokens?: number; responseTokens?: number; totalTokens?: number }
+}
+export interface MeetingNotesResponse { success: true; notes: MeetingNoteRecord[] }
+export interface MeetingNoteResponse { success: true; note: MeetingNoteRecord }
+
 export interface ProjectCreateInput {
   name: string
   description?: string
@@ -318,6 +419,31 @@ export interface TaskResponse {
   task: TaskSummary
 }
 
+export interface WorkspaceAITaskSuggestion {
+  id: string
+  title: string
+  description: string
+  reason: string
+  evidence: string
+  sourceMessageIds: string[]
+  basis: 'explicit' | 'inferred'
+  priority: TaskPriority | null
+  assigneeName: string | null
+  assigneeId: string | null
+  dueDate: string | null
+  relatedProjectId: string | null
+}
+
+export interface WorkspaceAITaskSuggestionsResponse {
+  success: true
+  source: 'workspace' | 'project'
+  projectId: string | null
+  suggestions: WorkspaceAITaskSuggestion[]
+  analyzedMessageCount: number
+  totalMessageCount: number
+  isPartial: boolean
+}
+
 export interface TaskDeleteResponse {
   success: true
   message: string
@@ -340,22 +466,6 @@ export interface NotificationsResponse {
   notifications: NotificationSummary[]
 }
 
-export interface MessageAttachmentSummary {
-  url: string | null
-  fileName: string
-  mimeType: string
-  sizeBytes: number
-}
-
-export interface UploadedAttachmentSummary extends MessageAttachmentSummary {
-  id: string
-}
-
-export interface AttachmentUploadResponse {
-  success: true
-  attachment: UploadedAttachmentSummary
-}
-
 export interface MessageSummary {
   id: string
   workspace: string
@@ -363,7 +473,6 @@ export interface MessageSummary {
   sender: { id: string; name: string; avatar: string | null } | null
   content: string | null
   replyTo: string | null
-  attachments: MessageAttachmentSummary[]
   editedAt: string | null
   deletedAt: string | null
   createdAt: string
@@ -444,66 +553,12 @@ export function getProjectMessages(projectId: string, options: MessagePageOption
   return authenticatedApiRequest<MessageListResponse>(`/projects/${encodeURIComponent(projectId)}/messages${messageQuery(options)}`, { signal })
 }
 
-export function sendWorkspaceMessage(workspaceId: string, input: { content?: string; attachmentIds?: string[]; replyTo?: string }): Promise<MessageResponse> {
+export function sendWorkspaceMessage(workspaceId: string, input: { content: string; replyTo?: string }): Promise<MessageResponse> {
   return authenticatedApiRequest<MessageResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/messages`, { method: 'POST', body: input })
 }
 
-export function sendProjectMessage(projectId: string, input: { content?: string; attachmentIds?: string[]; replyTo?: string }): Promise<MessageResponse> {
+export function sendProjectMessage(projectId: string, input: { content: string; replyTo?: string }): Promise<MessageResponse> {
   return authenticatedApiRequest<MessageResponse>(`/projects/${encodeURIComponent(projectId)}/messages`, { method: 'POST', body: input })
-}
-
-export function uploadConversationAttachment(
-  workspaceId: string,
-  projectId: string | undefined,
-  file: File,
-  onProgress: (percentage: number) => void,
-): Promise<AttachmentUploadResponse> {
-  let token: string | null
-  try {
-    token = window.sessionStorage.getItem(AUTH_SESSION_TOKEN_KEY)
-  } catch {
-    token = null
-  }
-  if (!token) return Promise.reject(new ApiError('Please sign in to continue.', 401))
-
-  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''
-  const url = `${API_BASE_URL}/workspaces/${encodeURIComponent(workspaceId)}/attachments${query}`
-  const data = new FormData()
-  data.append('file', file, file.name)
-
-  return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest()
-    request.open('POST', url)
-    request.setRequestHeader('Authorization', `Bearer ${token}`)
-    request.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100))
-    }
-    request.onerror = () => reject(new ApiError('Unable to reach the SyncSpace API. Check your connection and try again.'))
-    request.onload = () => {
-      let payload: unknown
-      try {
-        payload = JSON.parse(request.responseText)
-      } catch {
-        reject(new ApiError('The API returned an invalid response.', request.status))
-        return
-      }
-      if (request.status < 200 || request.status >= 300) {
-        const message = typeof payload === 'object' && payload !== null && 'message' in payload && typeof payload.message === 'string'
-          ? payload.message
-          : `API request failed with status ${request.status}.`
-        reject(new ApiError(message, request.status))
-        return
-      }
-      onProgress(100)
-      resolve(payload as AttachmentUploadResponse)
-    }
-    request.send(data)
-  })
-}
-
-export function deletePendingConversationAttachment(workspaceId: string, attachmentId: string, projectId?: string): Promise<{ success: true; message: string }> {
-  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''
-  return authenticatedApiRequest(`/workspaces/${encodeURIComponent(workspaceId)}/attachments/${encodeURIComponent(attachmentId)}${query}`, { method: 'DELETE' })
 }
 
 export function updateMessage(messageId: string, content: string): Promise<MessageResponse> {
@@ -558,6 +613,123 @@ export function getWorkspaceProjects(workspaceId: string, signal?: AbortSignal):
   return authenticatedApiRequest<ProjectListResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/projects`, { signal })
 }
 
+export interface WorkspaceAIConversation {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  lastMessageAt: string
+  summary?: WorkspaceAIConversationSummary
+}
+
+export interface WorkspaceAIConversationSummary {
+  overview: string
+  keyDiscussionPoints: string[]
+  decisionsMade: string[]
+  actionItems: string[]
+  unresolvedQuestions: string[]
+  importantContext: string[]
+  generatedAt: string
+  summarizedMessageCount: number
+  totalMessageCount: number
+  lastSummarizedMessage: string
+  isPartial: boolean
+  isStale: boolean
+}
+
+export interface WorkspaceAIMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: string
+}
+
+export interface WorkspaceAIConversationsResponse {
+  success: true
+  conversations: WorkspaceAIConversation[]
+  pagination?: { hasMore: boolean; nextBefore: string | null }
+}
+
+export interface WorkspaceAIConversationResponse {
+  success: true
+  conversation: WorkspaceAIConversation
+  messages?: WorkspaceAIMessage[]
+  pagination?: { hasMore: boolean; nextBefore: string | null }
+}
+
+export interface WorkspaceAIMessageResponse {
+  success: true
+  conversation: WorkspaceAIConversation
+  userMessage: WorkspaceAIMessage
+  assistantMessage: WorkspaceAIMessage
+  model?: string
+  usage?: { promptTokens?: number; responseTokens?: number; totalTokens?: number }
+}
+
+export interface WorkspaceAIConversationSummaryResponse {
+  success: true
+  conversation: WorkspaceAIConversation
+  summary: WorkspaceAIConversationSummary | null
+}
+
+export function getWorkspaceAIConversations(workspaceId: string, options: { before?: string; signal?: AbortSignal } = {}): Promise<WorkspaceAIConversationsResponse> {
+  const query = options.before ? `?before=${encodeURIComponent(options.before)}` : ''
+  return authenticatedApiRequest<WorkspaceAIConversationsResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/conversations${query}`, { signal: options.signal })
+}
+
+export function createWorkspaceAIConversation(workspaceId: string): Promise<WorkspaceAIConversationResponse> {
+  return authenticatedApiRequest<WorkspaceAIConversationResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/conversations`, { method: 'POST', body: {} })
+}
+
+export function getWorkspaceAIConversation(workspaceId: string, conversationId: string, options: { before?: string; signal?: AbortSignal } = {}): Promise<WorkspaceAIConversationResponse> {
+  const query = options.before ? `?before=${encodeURIComponent(options.before)}` : ''
+  return authenticatedApiRequest<WorkspaceAIConversationResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/conversations/${encodeURIComponent(conversationId)}${query}`, { signal: options.signal })
+}
+
+export function sendWorkspaceAIMessage(workspaceId: string, conversationId: string, message: string, clientMessageId: string): Promise<WorkspaceAIMessageResponse> {
+  return authenticatedApiRequest<WorkspaceAIMessageResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/conversations/${encodeURIComponent(conversationId)}/messages`, {
+    method: 'POST',
+    body: { message, clientMessageId },
+  })
+}
+
+export function summarizeWorkspaceAIConversation(workspaceId: string, conversationId: string): Promise<WorkspaceAIConversationSummaryResponse> {
+  return authenticatedApiRequest<WorkspaceAIConversationSummaryResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/conversations/${encodeURIComponent(conversationId)}/summarize`, {
+    method: 'POST',
+    body: {},
+  })
+}
+
+export function suggestWorkspaceConversationTasks(
+  workspaceId: string,
+  input: { source: 'workspace' } | { source: 'project'; projectId: string },
+): Promise<WorkspaceAITaskSuggestionsResponse> {
+  return authenticatedApiRequest<WorkspaceAITaskSuggestionsResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/task-suggestions`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function deleteWorkspaceAIConversation(workspaceId: string, conversationId: string): Promise<{ success: true; message: string }> {
+  return authenticatedApiRequest(`/workspaces/${encodeURIComponent(workspaceId)}/ai/conversations/${encodeURIComponent(conversationId)}`, { method: 'DELETE' })
+}
+
+export type WorkspaceSearchType = 'conversations' | 'projects' | 'tasks' | 'meeting-notes' | 'project-reports'
+export interface WorkspaceSearchResult {
+  type: WorkspaceSearchType
+  title: string
+  excerpt: string
+  score: number
+  matchType: 'keyword'
+  sourceDate: string
+  projectName?: string
+  navigation: { section: 'conversation' | 'projects' | 'meeting-notes'; id?: string }
+}
+export interface WorkspaceSearchResponse { success: true; results: WorkspaceSearchResult[]; answer?: string; answerAvailable: boolean; answerError?: { code: string; message: string; retryAfterSeconds?: number } }
+export function searchWorkspaceContent(workspaceId: string, input: { query: string; types?: WorkspaceSearchType[]; limit?: number; synthesizeAnswer?: boolean }, signal?: AbortSignal): Promise<WorkspaceSearchResponse> {
+  return authenticatedApiRequest<WorkspaceSearchResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/search`, { method: 'POST', body: input, signal })
+}
+
 export function createProject(workspaceId: string, input: ProjectCreateInput): Promise<ProjectCreateResponse> {
   return authenticatedApiRequest<ProjectCreateResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/projects`, {
     method: 'POST',
@@ -569,6 +741,54 @@ export function getProject(projectId: string, signal?: AbortSignal): Promise<Pro
   return authenticatedApiRequest<ProjectDetailResponse>(`/projects/${encodeURIComponent(projectId)}`, { signal })
 }
 
+export function getProjectProgressReports(workspaceId: string, projectId: string, signal?: AbortSignal): Promise<ProjectProgressReportListResponse> {
+  return authenticatedApiRequest<ProjectProgressReportListResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/ai/progress-reports`, { signal })
+}
+
+export function generateProjectProgressReport(workspaceId: string, projectId: string): Promise<ProjectProgressReportResponse> {
+  return authenticatedApiRequest<ProjectProgressReportResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/ai/progress-report`, { method: 'POST', body: {} })
+}
+
+export function generateMeetingNotes(workspaceId: string, input: MeetingNotesGenerateInput): Promise<MeetingNotesGenerateResponse> {
+  return authenticatedApiRequest<MeetingNotesGenerateResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/meeting-notes/generate`, { method: 'POST', body: input })
+}
+
+export function getMeetingNotes(workspaceId: string, filters: { source?: MeetingNoteSource; projectId?: string } = {}, signal?: AbortSignal): Promise<MeetingNotesResponse> {
+  const query = new URLSearchParams()
+  if (filters.source) query.set('source', filters.source)
+  if (filters.projectId) query.set('projectId', filters.projectId)
+  const suffix = query.size ? `?${query.toString()}` : ''
+  return authenticatedApiRequest<MeetingNotesResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/meeting-notes${suffix}`, { signal })
+}
+
+export function getMeetingNote(workspaceId: string, noteId: string, signal?: AbortSignal): Promise<MeetingNoteResponse> {
+  return authenticatedApiRequest<MeetingNoteResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/meeting-notes/${encodeURIComponent(noteId)}`, { signal })
+}
+
+export type MeetingNoteSaveInput = Omit<MeetingNoteRecord, 'id' | 'workspaceId' | 'createdBy' | 'createdAt' | 'updatedAt'>
+export function createMeetingNote(workspaceId: string, input: MeetingNoteSaveInput): Promise<MeetingNoteResponse> {
+  return authenticatedApiRequest<MeetingNoteResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/meeting-notes`, { method: 'POST', body: input })
+}
+
+export type MeetingNoteUpdateInput = Partial<Pick<MeetingNoteRecord, 'title' | 'meetingDate' | 'overview'>> & {
+  discussionPoints?: Array<Pick<MeetingNotePoint, 'id' | 'text'>>
+  decisions?: Array<Pick<MeetingNoteDecision, 'id' | 'text'>>
+  unresolvedQuestions?: Array<Pick<MeetingNotePoint, 'id' | 'text'>>
+  followUpTopics?: Array<Pick<MeetingNotePoint, 'id' | 'text'>>
+  actionItems?: Array<Pick<MeetingNoteActionItem, 'id' | 'title' | 'description' | 'assigneeId' | 'dueDate' | 'priority'>>
+}
+export function updateMeetingNote(workspaceId: string, noteId: string, input: MeetingNoteUpdateInput): Promise<MeetingNoteResponse> {
+  return authenticatedApiRequest<MeetingNoteResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/meeting-notes/${encodeURIComponent(noteId)}`, { method: 'PATCH', body: input })
+}
+
+export function deleteMeetingNote(workspaceId: string, noteId: string): Promise<{ success: true; message: string }> {
+  return authenticatedApiRequest(`/workspaces/${encodeURIComponent(workspaceId)}/ai/meeting-notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' })
+}
+
+export function linkMeetingNoteTask(workspaceId: string, noteId: string, actionItemId: string, taskId: string): Promise<MeetingNoteResponse> {
+  return authenticatedApiRequest<MeetingNoteResponse>(`/workspaces/${encodeURIComponent(workspaceId)}/ai/meeting-notes/${encodeURIComponent(noteId)}/action-items/${encodeURIComponent(actionItemId)}/task`, { method: 'POST', body: { taskId } })
+}
+
 export function getProjectTasks(projectId: string, filters: { priority?: TaskPriority; assignee?: string } = {}, signal?: AbortSignal): Promise<TaskListResponse> {
   const query = new URLSearchParams()
   if (filters.priority) query.set('priority', filters.priority)
@@ -577,8 +797,16 @@ export function getProjectTasks(projectId: string, filters: { priority?: TaskPri
   return authenticatedApiRequest<TaskListResponse>(`/projects/${encodeURIComponent(projectId)}/tasks${suffix}`, { signal })
 }
 
-export function createTask(projectId: string, input: TaskInput): Promise<TaskResponse> {
-  return authenticatedApiRequest<TaskResponse>(`/projects/${encodeURIComponent(projectId)}/tasks`, { method: 'POST', body: input })
+export function createTask(projectId: string, input: TaskInput, idempotencyKey?: string, expectedWorkspaceId?: string, meetingActionKey?: string): Promise<TaskResponse> {
+  return authenticatedApiRequest<TaskResponse>(`/projects/${encodeURIComponent(projectId)}/tasks`, {
+    method: 'POST',
+    body: input,
+    ...(idempotencyKey || expectedWorkspaceId ? { headers: {
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      ...(expectedWorkspaceId ? { 'X-Workspace-Id': expectedWorkspaceId } : {}),
+      ...(meetingActionKey ? { 'X-Meeting-Action-Key': meetingActionKey } : {}),
+    } } : {}),
+  })
 }
 
 export function getTask(taskId: string, signal?: AbortSignal): Promise<TaskResponse> {

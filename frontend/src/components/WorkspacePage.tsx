@@ -17,6 +17,9 @@ import { WorkspaceLayout } from './WorkspaceLayout'
 import { ChatPanel } from './ChatPanel'
 import { useWorkspaceRoom } from '../realtime/useRooms'
 import { useConversationUnreadCounts } from '../realtime/useConversationUnreadCounts'
+import { WorkspaceAIChat } from './WorkspaceAIChat'
+import { MeetingNotes } from './MeetingNotes'
+import { WorkspaceSearch } from './WorkspaceSearch'
 
 interface WorkspacePageProps {
   workspaceId: string
@@ -65,6 +68,10 @@ export function WorkspacePage({ workspaceId, openConversation = false, onLogout,
   const [error, setError] = useState('')
   const [isCreating, setIsCreating] = useState(false)
   const [showConversation, setShowConversation] = useState(openConversation)
+  const [showAI, setShowAI] = useState(false)
+  const [showMeetingNotes, setShowMeetingNotes] = useState(false)
+  const [showSearch, setShowSearch] = useState(false)
+  const [searchNoteId, setSearchNoteId] = useState<string | undefined>()
   const [isSaving, setIsSaving] = useState(false)
   const [formError, setFormError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
@@ -82,6 +89,11 @@ export function WorkspacePage({ workspaceId, openConversation = false, onLogout,
       return
     }
     setError(errorMessage(caught))
+  }, [logout, onNavigate])
+
+  const handleAIUnauthorized = useCallback(() => {
+    logout()
+    onNavigate('/login')
   }, [logout, onNavigate])
 
   const loadWorkspace = useCallback(async (signal: AbortSignal) => {
@@ -232,15 +244,41 @@ export function WorkspacePage({ workspaceId, openConversation = false, onLogout,
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex rounded-full border border-[#e1e7dc] bg-[#fffefa] p-1">
-              <button type="button" aria-pressed={!showConversation} onClick={() => setShowConversation(false)} className={`rounded-full px-4 py-2 text-xs font-semibold transition ${!showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>Overview &amp; projects</button>
-              <button type="button" aria-pressed={showConversation} onClick={() => setShowConversation(true)} className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>
+              <button type="button" aria-pressed={!showConversation && !showAI && !showMeetingNotes && !showSearch} onClick={() => { setShowConversation(false); setShowAI(false); setShowMeetingNotes(false); setShowSearch(false) }} className={`rounded-full px-4 py-2 text-xs font-semibold transition ${!showConversation && !showAI && !showMeetingNotes && !showSearch ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>Overview &amp; projects</button>
+              <button type="button" aria-pressed={showConversation} onClick={() => { setShowAI(false); setShowMeetingNotes(false); setShowSearch(false); setShowConversation(true) }} className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>
                 Conversation
                 {countFor(workspace.id) > 0 && <span className="rounded-full bg-[#005b32] px-1.5 py-0.5 text-[9px] font-bold text-white">{countFor(workspace.id) > 99 ? '99+' : countFor(workspace.id)}</span>}
               </button>
+              <button type="button" aria-pressed={showAI} onClick={() => { setShowConversation(false); setShowMeetingNotes(false); setShowSearch(false); setShowAI(true) }} className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${showAI ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>
+                <span aria-hidden="true">✦</span> AI Assistant
+              </button>
+              <button type="button" aria-pressed={showMeetingNotes} onClick={() => { setSearchNoteId(undefined); setShowConversation(false); setShowAI(false); setShowSearch(false); setShowMeetingNotes(true) }} className={`rounded-full px-4 py-2 text-xs font-semibold transition ${showMeetingNotes ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>Meeting notes</button>
+              <button type="button" aria-pressed={showSearch} onClick={() => { setShowConversation(false); setShowAI(false); setShowMeetingNotes(false); setShowSearch(true) }} className={`rounded-full px-4 py-2 text-xs font-semibold transition ${showSearch ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>Search</button>
             </div>
-            {showConversation && <button type="button" onClick={() => setShowConversation(false)} className="text-xs font-medium text-[#5d765f] hover:text-[#005b32]">Back to projects</button>}
+            {(showConversation || showAI || showMeetingNotes || showSearch) && <button type="button" onClick={() => { setShowConversation(false); setShowAI(false); setShowMeetingNotes(false); setShowSearch(false) }} className="text-xs font-medium text-[#5d765f] hover:text-[#005b32]">Back to projects</button>}
           </div>
-          {showConversation ? (
+          {showSearch ? (
+            <WorkspaceSearch key={workspace.id} workspaceId={workspace.id} onUnauthorized={handleAIUnauthorized} onOpenSource={(section, id) => {
+              setShowSearch(false)
+              if (section === 'projects' && id) { onNavigate(`/projects/${encodeURIComponent(id)}`); return }
+              if (section === 'conversation') { onNavigate(id ? `/projects/${encodeURIComponent(id)}?conversation=1` : `/workspaces/${encodeURIComponent(workspace.id)}?conversation=1`); return }
+              if (section === 'meeting-notes') setSearchNoteId(id)
+              setShowMeetingNotes(section === 'meeting-notes')
+              setShowAI(false)
+            }} />
+          ) : showMeetingNotes ? (
+            <MeetingNotes key={workspace.id} workspaceId={workspace.id} initialNoteId={searchNoteId} projects={projects} members={members} canCreateTasks={canCreateProject} onUnauthorized={handleAIUnauthorized} />
+          ) : showAI ? (
+            <WorkspaceAIChat
+              key={workspace.id}
+              workspaceId={workspace.id}
+              workspaceName={workspace.name}
+              projects={projects}
+              members={members}
+              canCreateTasks={canCreateProject}
+              onUnauthorized={handleAIUnauthorized}
+            />
+          ) : showConversation ? (
             <ChatPanel workspaceId={workspace.id} conversationName="General conversation" contextName={workspace.name} memberCount={members.length} memberUserIds={members.flatMap((member) => member.user?.id ? [member.user.id] : [])} onlineUserIds={onlineUserIds} onUnauthorized={() => { logout(); onNavigate('/login') }} onUnreadCountChange={(count) => setCountFor(workspace.id, null, count)} />
           ) : <>
           <section className="rounded-[1.8rem] border border-[#e1e7dc] bg-[#fffefa] p-6 shadow-[0_16px_48px_rgba(35,55,39,0.045)] sm:p-9">

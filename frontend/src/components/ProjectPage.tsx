@@ -10,6 +10,7 @@ import { useAuth } from '../contexts/useAuth'
 import { WorkspaceLayout } from './WorkspaceLayout'
 import { TaskBoard } from './TaskBoard'
 import { ChatPanel } from './ChatPanel'
+import { ProjectAIReport } from './ProjectAIReport'
 import { useWorkspaceRoom } from '../realtime/useRooms'
 import { useConversationUnreadCounts } from '../realtime/useConversationUnreadCounts'
 
@@ -45,6 +46,7 @@ export function ProjectPage({ projectId, openConversation = false, onLogout, onN
   const [error, setError] = useState('')
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([])
   const [showConversation, setShowConversation] = useState(openConversation)
+  const [showAIReport, setShowAIReport] = useState(false)
   const { socket } = useWorkspaceRoom(workspace?.id)
   const { countFor, setCountFor } = useConversationUnreadCounts()
 
@@ -159,13 +161,14 @@ export function ProjectPage({ projectId, openConversation = false, onLogout, onN
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex rounded-full border border-[#e1e7dc] bg-[#fffefa] p-1">
-              <button type="button" aria-pressed={!showConversation} onClick={() => setShowConversation(false)} className={`rounded-full px-4 py-2 text-xs font-semibold transition ${!showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>Project tasks</button>
-              <button type="button" aria-pressed={showConversation} onClick={() => setShowConversation(true)} className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>
+              <button type="button" aria-pressed={!showConversation && !showAIReport} onClick={() => { setShowConversation(false); setShowAIReport(false) }} className={`rounded-full px-4 py-2 text-xs font-semibold transition ${!showConversation && !showAIReport ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>Project tasks</button>
+              <button type="button" aria-pressed={showConversation} onClick={() => { setShowConversation(true); setShowAIReport(false) }} className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${showConversation ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>
                 Conversation
                 {workspace && countFor(workspace.id, project.id) > 0 && <span className="rounded-full bg-[#005b32] px-1.5 py-0.5 text-[9px] font-bold text-white">{countFor(workspace.id, project.id) > 99 ? '99+' : countFor(workspace.id, project.id)}</span>}
               </button>
+              <button type="button" aria-pressed={showAIReport} onClick={() => { setShowConversation(false); setShowAIReport(true) }} className={`rounded-full px-4 py-2 text-xs font-semibold transition ${showAIReport ? 'bg-[#eaf0e7] text-[#005b32]' : 'text-[#778477] hover:text-[#405644]'}`}>AI progress report</button>
             </div>
-            {showConversation && <button type="button" onClick={() => setShowConversation(false)} className="text-xs font-medium text-[#5d765f] hover:text-[#005b32]">Back to tasks</button>}
+            {(showConversation || showAIReport) && <button type="button" onClick={() => { setShowConversation(false); setShowAIReport(false) }} className="text-xs font-medium text-[#5d765f] hover:text-[#005b32]">Back to tasks</button>}
           </div>
 
           <section className="rounded-[1.8rem] border border-[#e1e7dc] bg-[#fffefa] p-6 shadow-[0_16px_48px_rgba(35,55,39,0.045)] sm:p-9">
@@ -195,7 +198,9 @@ export function ProjectPage({ projectId, openConversation = false, onLogout, onN
             </div>
           </section>
 
-          {showConversation ? (
+          {showAIReport ? (
+            <ProjectAIReport workspaceId={workspace.id} projectId={project.id} />
+          ) : showConversation ? (
             <ChatPanel projectId={project.id} workspaceId={workspace.id} conversationName={`${project.name} conversation`} contextName={workspace.name} memberCount={workspace.members.length} memberUserIds={workspace.members.flatMap((member) => member.user?.id ? [member.user.id] : [])} onlineUserIds={onlineUserIds} onUnauthorized={() => { logout(); onNavigate('/login') }} onUnreadCountChange={(count) => setCountFor(workspace.id, project.id, count)} />
           ) : (
             <TaskBoard projectId={project.id} workspaceId={workspace.id} members={workspace.members} onlineUserIds={onlineUserIds} onUnauthorized={() => { logout(); onNavigate('/login') }} onAccessRevoked={() => onNavigate('/dashboard')} />

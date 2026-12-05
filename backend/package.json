@@ -7,17 +7,17 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
+    "test": "node --import tsx --test test/*.test.ts",
     "lint": "eslint ."
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "bcryptjs": "^3.0.3",
-    "cloudinary": "^2.11.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.2",
-    "multer": "^2.5.0",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
@@ -25,7 +25,6 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
-    "@types/multer": "^2.3.0",
     "@types/node": "^26.6.11",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",

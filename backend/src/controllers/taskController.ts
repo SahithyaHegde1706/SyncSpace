@@ -1,4 +1,5 @@
 import type { RequestHandler } from 'express'
+import { createHash } from 'node:crypto'
 import mongoose, { Types } from 'mongoose'
 import Project, { type ProjectDocument } from '../models/Project.js'
 import Task, { type TaskDocument, type TaskPriority, type TaskStatus } from '../models/Task.js'
@@ -126,22 +127,68 @@ async function validateAssignees(ids: string[], workspace: WorkspaceDocument) {
 }
 
 export const createTask: RequestHandler = async (request, response) => {
+  let idempotencyKey: string | undefined
+  let meetingActionKey: string | undefined
+  let creationFingerprint: string | undefined
   try {
     const projectId = routeParam(request.params.projectId)
     if (!projectId) return fail(response, 400, 'Invalid project ID.')
     const access = await loadProjectAccess(projectId, request.auth!.userId)
     if ('error' in access) return accessFailure(response, access.error)
+    const expectedWorkspaceId = request.get('X-Workspace-Id')
+    if (expectedWorkspaceId !== undefined) {
+      if (!mongoose.isObjectIdOrHexString(expectedWorkspaceId) || access.workspace.id.toLowerCase() !== expectedWorkspaceId.toLowerCase()) {
+        return fail(response, 400, 'Project must belong to the selected workspace.')
+      }
+    }
     if (!canManageWorkspace(access.role)) return fail(response, 403, 'Only workspace owners and admins can create tasks.')
     if (!isObject(request.body)) return fail(response, 400, 'Request body must be an object.')
     const invalid = validateFields(request.body, true)
     if (invalid) return fail(response, 400, invalid)
+    const suppliedKey = request.get('Idempotency-Key')
+    const suppliedMeetingActionKey = request.get('X-Meeting-Action-Key')
+    if (suppliedMeetingActionKey !== undefined) {
+      if (!/^[a-f\d]{24}_[a-f\d-]{36}$/i.test(suppliedMeetingActionKey) || suppliedKey === undefined) return fail(response, 400, 'Meeting action idempotency key is invalid.')
+      meetingActionKey = suppliedMeetingActionKey.toLowerCase()
+    }
+    if (suppliedKey !== undefined) {
+      if (!/^[a-zA-Z0-9_-]{8,100}$/.test(suppliedKey)) return fail(response, 400, 'Idempotency-Key is invalid.')
+      idempotencyKey = suppliedKey
+      const normalizedFields = {
+        projectId: access.project.id,
+        title: (request.body.title as string).trim(),
+        description: typeof request.body.description === 'string' ? request.body.description.trim() : '',
+        assignees: Array.isArray(request.body.assignees) ? [...request.body.assignees as string[]].sort() : [],
+        status: request.body.status ?? 'todo',
+        priority: request.body.priority ?? 'medium',
+        startDate: parseDate(request.body.startDate)?.toISOString() ?? '',
+        dueDate: parseDate(request.body.dueDate)?.toISOString() ?? '',
+      }
+      creationFingerprint = createHash('sha256').update(JSON.stringify(normalizedFields)).digest('hex')
+    }
     if (request.body.assignees && !await validateAssignees(request.body.assignees as string[], access.workspace)) {
       return fail(response, 400, 'Every assignee must be an existing member of this workspace.')
+    }
+    if (idempotencyKey && creationFingerprint) {
+      const existingTask = await Task.findOne({ createdBy: request.auth!.userId, creationRequestKey: idempotencyKey }).select('+creationRequestFingerprint')
+      if (existingTask) {
+        if (existingTask.creationRequestFingerprint !== creationFingerprint) return fail(response, 409, 'This task request key was already used for different task details.')
+        return response.status(200).json({ success: true, message: 'This task was already created.', task: publicTask(existingTask) })
+      }
+    }
+    if (meetingActionKey && creationFingerprint) {
+      const existingTask = await Task.findOne({ meetingActionKey }).select('+creationRequestFingerprint')
+      if (existingTask) {
+        if (existingTask.creationRequestFingerprint !== creationFingerprint) return fail(response, 409, 'This meeting action was already approved with different task details.')
+        return response.status(200).json({ success: true, message: 'This meeting action task was already created.', task: publicTask(existingTask) })
+      }
     }
     const task = new Task({
       project: access.project._id,
       createdBy: new Types.ObjectId(request.auth!.userId),
       assignees: [],
+      ...(idempotencyKey ? { creationRequestKey: idempotencyKey, creationRequestFingerprint: creationFingerprint } : {}),
+      ...(meetingActionKey ? { meetingActionKey } : {}),
     })
     applyFields(task, request.body)
     if (task.status === 'completed') task.completedAt = new Date()
@@ -172,6 +219,20 @@ export const createTask: RequestHandler = async (request, response) => {
     return response.status(201).json({ success: true, task: publicTask(task) })
   } catch (error) {
     if (validationError(error)) return fail(response, 400, 'Task data is invalid.')
+    if (idempotencyKey && creationFingerprint && typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+      const existingTask = await Task.findOne({ createdBy: request.auth!.userId, creationRequestKey: idempotencyKey }).select('+creationRequestFingerprint')
+      if (existingTask?.creationRequestFingerprint === creationFingerprint) {
+        return response.status(200).json({ success: true, message: 'This task was already created.', task: publicTask(existingTask) })
+      }
+      if (existingTask) return fail(response, 409, 'This task request key was already used for different task details.')
+    }
+    if (meetingActionKey && creationFingerprint && typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+      const existingTask = await Task.findOne({ meetingActionKey }).select('+creationRequestFingerprint')
+      if (existingTask?.creationRequestFingerprint === creationFingerprint) {
+        return response.status(200).json({ success: true, message: 'This meeting action task was already created.', task: publicTask(existingTask) })
+      }
+      if (existingTask) return fail(response, 409, 'This meeting action was already approved with different task details.')
+    }
     return fail(response, 500, 'Unable to create task.')
   }
 }

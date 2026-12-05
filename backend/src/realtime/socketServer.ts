@@ -44,7 +44,6 @@ export interface RealtimeMessagePayload {
   sender: { id: string; name: string; avatar: string | null } | null
   content: string | null
   replyTo: string | null
-  attachments: Array<{ url: string | null; fileName: string; mimeType: string; sizeBytes: number }>
   editedAt: string | null
   deletedAt: string | null
   createdAt: string

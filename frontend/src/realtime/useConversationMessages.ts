@@ -31,7 +31,6 @@ function isMessage(value: unknown): value is MessageSummary {
     && typeof message.workspace === 'string'
     && (typeof message.project === 'string' || message.project === null)
     && typeof message.createdAt === 'string'
-    && Array.isArray(message.attachments)
 }
 
 export function useConversationMessages({ workspaceId, projectId, joinWorkspaceRoom = true }: ConversationMessagesOptions) {
@@ -175,7 +174,7 @@ export function useConversationMessages({ workspaceId, projectId, joinWorkspaceR
       if (!payload || payload.workspaceId !== workspaceId || payload.projectId !== (projectId ?? null)
         || typeof payload.messageId !== 'string' || typeof payload.deletedAt !== 'string') return
       setMessages((current) => current.map((message) => message.id === payload.messageId
-        ? { ...message, content: null, attachments: [], deletedAt: payload.deletedAt }
+        ? { ...message, content: null, deletedAt: payload.deletedAt }
         : message))
     }
     const onRead = (payload: { workspaceId: string; projectId: string | null; reader: { id: string; name: string; avatar: string | null }; lastReadMessage: string; lastReadMessageAt: string; lastReadAt: string }) => {

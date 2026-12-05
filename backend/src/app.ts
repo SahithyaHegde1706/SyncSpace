@@ -38,12 +38,15 @@ const handleApiError: ErrorRequestHandler = (error, _request, response, _next) =
     'type' in error &&
     error.type === 'entity.parse.failed'
   ) {
-    response.status(400).json({ success: false, message: 'Request body must contain valid JSON.' })
+    const message = 'Request body must contain valid JSON.'
+    response.status(400).json({ success: false, message, error: { code: 'INVALID_REQUEST', message, retryable: false } })
     return
   }
 
-  console.error('Unhandled API error:', error)
-  response.status(500).json({ success: false, message: 'An unexpected server error occurred.' })
+  // Error objects from body parsers may retain request bodies; never write them to logs.
+  console.error('Unhandled API error:', error instanceof Error ? error.name : 'UnknownError')
+  const message = 'An unexpected server error occurred.'
+  response.status(500).json({ success: false, message, error: { code: 'INTERNAL_ERROR', message, retryable: true } })
 }
 
 app.use(handleApiError)

@@ -14,6 +14,9 @@ export interface TaskFields {
   startDate?: Date
   dueDate?: Date
   completedAt?: Date
+  creationRequestKey?: string
+  creationRequestFingerprint?: string
+  meetingActionKey?: string
   createdAt: Date
   updatedAt: Date
 }
@@ -69,6 +72,9 @@ const taskSchema = new Schema<TaskFields>(
     completedAt: {
       type: Date,
     },
+    creationRequestKey: { type: String, maxlength: 100, select: false },
+    creationRequestFingerprint: { type: String, maxlength: 64, select: false },
+    meetingActionKey: { type: String, maxlength: 64, select: false },
   },
   { timestamps: true },
 )
@@ -92,6 +98,11 @@ taskSchema.index({ project: 1, status: 1, dueDate: 1 })
 taskSchema.index({ assignees: 1 })
 taskSchema.index({ status: 1 })
 taskSchema.index({ dueDate: 1 })
+taskSchema.index(
+  { createdBy: 1, creationRequestKey: 1 },
+  { unique: true, partialFilterExpression: { creationRequestKey: { $type: 'string' } } },
+)
+taskSchema.index({ meetingActionKey: 1 }, { unique: true, partialFilterExpression: { meetingActionKey: { $type: 'string' } } })
 
 const Task = model<TaskFields>('Task', taskSchema)
 

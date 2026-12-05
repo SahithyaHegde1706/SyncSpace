@@ -31,7 +31,7 @@ const FEATURES = [
   {
     title: 'Real-time collaboration',
     description:
-      'Co-edit documents, align on decisions, and discuss work right alongside your shared files without losing context.',
+      'Share decisions, discuss work, and keep conversations connected to your active projects.',
     icon: (
       <svg
         viewBox="0 0 24 24"
@@ -82,7 +82,7 @@ const STEPS = [
     step: '02',
     title: 'Collaborate in real time',
     description:
-      'Bring documents, conversations, and active tasks together so everyone sees the latest context.',
+      'Bring conversations, projects, and active tasks together so everyone sees the latest context.',
   },
   {
     step: '03',

@@ -2,8 +2,6 @@ import { HydratedDocument, model, Schema, Types } from 'mongoose'
 import Project from './Project.js'
 
 const maxContentLength = 5000
-const maxAttachmentSize = 25 * 1024 * 1024
-const mimeTypePattern = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i
 
 export interface MessageAttachment {
   url: string
@@ -31,57 +29,7 @@ export interface MessageFields {
 
 export type MessageDocument = HydratedDocument<MessageFields>
 
-const attachmentSchema = new Schema<MessageAttachment>(
-  {
-    url: {
-      type: String,
-      required: true,
-      trim: true,
-      maxlength: 2048,
-      validate: {
-        validator(value: string) {
-          try {
-            const parsed = new URL(value)
-            return parsed.protocol === 'https:' && parsed.hostname === 'res.cloudinary.com' && !parsed.username && !parsed.password
-          } catch {
-            return false
-          }
-        },
-        message: 'Attachment URL must be a valid HTTPS URL.',
-      },
-    },
-    fileName: {
-      type: String,
-      required: true,
-      trim: true,
-      minlength: 1,
-      maxlength: 255,
-    },
-    mimeType: {
-      type: String,
-      required: true,
-      trim: true,
-      lowercase: true,
-      maxlength: 127,
-      match: mimeTypePattern,
-    },
-    sizeBytes: {
-      type: Number,
-      required: true,
-      min: 1,
-      max: maxAttachmentSize,
-      validate: {
-        validator: Number.isSafeInteger,
-        message: 'Attachment size must be a whole number of bytes.',
-      },
-    },
-    uploadId: { type: Schema.Types.ObjectId, ref: 'AttachmentUpload' },
-    assetId: { type: String, trim: true, maxlength: 255 },
-    resourceType: { type: String, enum: ['image', 'raw'] },
-    format: { type: String, trim: true, lowercase: true, maxlength: 16 },
-  },
-  { _id: false },
-)
+const legacyAttachmentSchema = new Schema<MessageAttachment>({}, { _id: false, strict: false })
 
 const messageSchema = new Schema<MessageFields>(
   {
@@ -109,7 +57,9 @@ const messageSchema = new Schema<MessageFields>(
       ref: 'Message',
     },
     attachments: {
-      type: [attachmentSchema],
+      // Retain legacy attachment metadata without validating or delivering it.
+      // This lets text edits and soft deletes continue to work on old records.
+      type: [legacyAttachmentSchema],
       default: [],
     },
     editedAt: {
@@ -123,7 +73,8 @@ const messageSchema = new Schema<MessageFields>(
 )
 
 messageSchema.pre('validate', async function validateMessageConversation(this: MessageDocument) {
-  if (!this.content?.trim() && this.attachments.length === 0) {
+  const hasLegacyAttachments = Array.isArray(this.attachments) && this.attachments.length > 0
+  if (!this.content?.trim() && !hasLegacyAttachments) {
     this.invalidate('content', 'A message must contain text or at least one valid attachment.')
   }
 

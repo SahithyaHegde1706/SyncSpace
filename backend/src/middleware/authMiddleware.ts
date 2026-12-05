@@ -14,13 +14,14 @@ declare module 'express-serve-static-core' {
 const objectIdPattern = /^[a-f\d]{24}$/i
 
 function rejectAuthentication(response: Parameters<RequestHandler>[1], message: string): void {
-  response.status(401).json({ success: false, message })
+  response.status(401).json({ success: false, message, error: { code: 'UNAUTHENTICATED', message, retryable: false } })
 }
 
 export const authMiddleware: RequestHandler = (request, response, next) => {
   const secret = process.env.JWT_SECRET
   if (!secret) {
-    response.status(500).json({ success: false, message: 'Authentication service is not configured.' })
+    const message = 'Authentication service is not configured.'
+    response.status(500).json({ success: false, message, error: { code: 'AUTHENTICATION_UNAVAILABLE', message, retryable: true } })
     return
   }
 

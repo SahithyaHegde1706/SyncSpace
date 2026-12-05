@@ -18,7 +18,8 @@ export async function connectDatabase(): Promise<typeof mongoose> {
 
   if (!listenersRegistered) {
     mongoose.connection.on('error', (error) => {
-      console.error('MongoDB runtime connection error:', error)
+      void error
+      console.error('MongoDB runtime connection error.')
     })
 
     mongoose.connection.on('disconnected', () => {
@@ -33,8 +34,8 @@ export async function connectDatabase(): Promise<typeof mongoose> {
     console.log(`MongoDB connected: ${connection.connection.host}`)
     return connection
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    console.error(`MongoDB connection failed: ${message}`)
+    void error
+    console.error('MongoDB connection failed. Verify the configured database connection and network access.')
     throw error
   }
 }

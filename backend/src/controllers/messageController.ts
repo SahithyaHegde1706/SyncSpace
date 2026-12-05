@@ -1,7 +1,6 @@
 import type { RequestHandler } from 'express'
 import mongoose, { Types } from 'mongoose'
-import AttachmentUpload from '../models/AttachmentUpload.js'
-import Message, { type MessageAttachment, type MessageDocument, type MessageFields } from '../models/Message.js'
+import Message, { type MessageDocument, type MessageFields } from '../models/Message.js'
 import Project from '../models/Project.js'
 import {
   publishMessageDeleted,
@@ -13,14 +12,11 @@ import {
 } from '../realtime/socketServer.js'
 import { recordActivity } from '../services/activityService.js'
 import { getWorkspaceAccess } from '../services/workspaceAccess.js'
-import { createAttachmentDeliveryUrl } from '../services/attachmentStorage.js'
-import { cleanupDeletedMessageAttachments } from '../services/attachmentCleanup.js'
 
 const defaultPageSize = 30
 const maxPageSize = 100
-const maxAttachments = 10
 const maxContentLength = 5000
-const allowedCreateFields = new Set(['content', 'attachmentIds', 'replyTo'])
+const allowedCreateFields = new Set(['content', 'replyTo'])
 
 type Input = Record<string, unknown>
 
@@ -62,22 +58,6 @@ function publicMessage(source: MessageResponseSource) {
       : null,
     content: isDeleted ? null : source.content ?? null,
     replyTo: source.replyTo?.toString() ?? null,
-    attachments: isDeleted ? [] : source.attachments.map((attachment) => ({
-      url: attachment.assetId && attachment.resourceType
-        ? (() => {
-          try {
-            return createAttachmentDeliveryUrl(attachment.assetId!, attachment.resourceType!, attachment.format ?? attachment.fileName.split('.').pop()?.toLowerCase() ?? '')
-          } catch {
-            // Authenticated Cloudinary assets must never fall back to their stored
-            // provider URL when signing fails; that URL may be stale or unsigned.
-            return null
-          }
-        })()
-        : attachment.url,
-      fileName: attachment.fileName,
-      mimeType: attachment.mimeType,
-      sizeBytes: attachment.sizeBytes,
-    })),
     editedAt: source.editedAt?.toISOString() ?? null,
     deletedAt: source.deletedAt?.toISOString() ?? null,
     createdAt: source.createdAt.toISOString(),
@@ -89,10 +69,10 @@ function validationFailure(error: unknown): boolean {
   return error instanceof mongoose.Error.ValidationError || error instanceof mongoose.Error.CastError
 }
 
-function parseCreateBody(body: unknown): { ok: true; content?: string; attachmentIds: string[]; replyTo?: string } | { ok: false; message: string } {
+export function parseCreateBody(body: unknown): { ok: true; content?: string; replyTo?: string } | { ok: false; message: string } {
   if (!isObject(body)) return { ok: false, message: 'Request body must be an object.' }
   if (Object.keys(body).some((key) => !allowedCreateFields.has(key))) {
-    return { ok: false, message: 'Only content, attachmentIds, and replyTo can be provided.' }
+    return { ok: false, message: 'Only content and replyTo can be provided.' }
   }
 
   let content: string | undefined
@@ -103,17 +83,7 @@ function parseCreateBody(body: unknown): { ok: true; content?: string; attachmen
     if (!content) content = undefined
   }
 
-  const attachmentIds: string[] = []
-  if (body.attachmentIds !== undefined) {
-    if (!Array.isArray(body.attachmentIds) || body.attachmentIds.length > maxAttachments
-      || body.attachmentIds.some((value) => typeof value !== 'string' || !mongoose.isObjectIdOrHexString(value))) {
-      return { ok: false, message: `attachmentIds must contain at most ${maxAttachments} valid upload IDs.` }
-    }
-    attachmentIds.push(...body.attachmentIds as string[])
-    if (new Set(attachmentIds).size !== attachmentIds.length) return { ok: false, message: 'Duplicate attachments are not allowed.' }
-  }
-
-  if (!content && attachmentIds.length === 0) return { ok: false, message: 'A message must contain text or at least one attachment.' }
+  if (!content) return { ok: false, message: 'Message content cannot be empty.' }
 
   let replyTo: string | undefined
   if (body.replyTo !== undefined && body.replyTo !== null) {
@@ -123,7 +93,7 @@ function parseCreateBody(body: unknown): { ok: true; content?: string; attachmen
     replyTo = body.replyTo
   }
 
-  return { ok: true, content, attachmentIds, replyTo }
+  return { ok: true, content, replyTo }
 }
 
 async function verifyReplyTarget(replyTo: string | undefined, workspaceId: string, projectId?: string): Promise<boolean> {
@@ -172,80 +142,19 @@ async function sendMessage(
     return fail(response, 400, 'Reply target must belong to this conversation.')
   }
 
-  const uploadIds = parsed.attachmentIds.map((id) => new Types.ObjectId(id))
-  const uploadedAttachments = uploadIds.length ? await AttachmentUpload.find({
-    _id: { $in: uploadIds },
-    user: userId,
-    workspace: workspaceId,
-    ...(projectId ? { project: projectId } : { project: { $exists: false } }),
-    status: 'pending',
-    expiresAt: { $gt: new Date() },
-  }) : []
-  if (uploadedAttachments.length !== uploadIds.length) {
-    return fail(response, 400, 'One or more attachments are expired or do not belong to this conversation.')
-  }
-  const attachmentById = new Map(uploadedAttachments.map((attachment) => [attachment._id.toString(), attachment]))
-  const attachments: MessageAttachment[] = uploadIds.map((id) => {
-    const attachment = attachmentById.get(id.toString())!
-    return {
-      uploadId: attachment._id,
-      assetId: attachment.publicId,
-      resourceType: attachment.resourceType,
-      format: attachment.format,
-      url: attachment.url,
-      fileName: attachment.fileName,
-      mimeType: attachment.mimeType,
-      sizeBytes: attachment.sizeBytes,
-    }
-  })
-
   const message = new Message({
     workspace: new Types.ObjectId(workspaceId),
     ...(projectId ? { project: new Types.ObjectId(projectId) } : {}),
     sender: new Types.ObjectId(userId),
     ...(parsed.content ? { content: parsed.content } : {}),
     ...(parsed.replyTo ? { replyTo: new Types.ObjectId(parsed.replyTo) } : {}),
-    attachments,
   })
-  if (uploadIds.length) {
-    const reservation = await AttachmentUpload.updateMany(
-      {
-        _id: { $in: uploadIds },
-        user: userId,
-        workspace: workspaceId,
-        ...(projectId ? { project: projectId } : { project: { $exists: false } }),
-        status: 'pending',
-        expiresAt: { $gt: new Date() },
-      },
-      { $set: { status: 'attached', message: message._id } },
-    )
-    if (reservation.modifiedCount !== uploadIds.length) {
-      await AttachmentUpload.updateMany(
-        { _id: { $in: uploadIds }, status: 'attached', message: message._id },
-        { $set: { status: 'pending' }, $unset: { message: 1 } },
-      ).catch(() => undefined)
-      return fail(response, 409, 'One or more attachments are already being used.')
-    }
-  }
-  try {
-    await message.save()
-  } catch (error) {
-    if (uploadIds.length) {
-      await AttachmentUpload.updateMany(
-        { _id: { $in: uploadIds }, status: 'attached', message: message._id },
-        { $set: { status: 'pending' }, $unset: { message: 1 } },
-      ).catch(() => undefined)
-    }
-    throw error
-  }
-  if (uploadIds.length) {
-    await AttachmentUpload.deleteMany({ _id: { $in: uploadIds }, status: 'attached', message: message._id }).catch(() => undefined)
-  }
+  await message.save()
   await message.populate('sender', 'name avatar')
   const safeMessage = publicMessage(message as unknown as MessageResponseSource) as RealtimeMessagePayload
   publishMessageEvent('message:new', safeMessage)
   publishUnreadMessageIncrement(memberIds, userId, workspaceId, projectId ?? null, safeMessage.id)
-  const preview = safeMessage.content?.replace(/\s+/g, ' ').trim().slice(0, 90) || (safeMessage.attachments.length ? 'Shared an attachment' : 'Sent a message')
+  const preview = safeMessage.content?.replace(/\s+/g, ' ').trim().slice(0, 90) || 'Sent a message'
   const activeRecipients = new Set(getActiveConversationUserIds(workspaceId, projectId ?? null))
   const replySenderId = parsed.replyTo
     ? await Message.findById(parsed.replyTo).select('sender').lean()
@@ -416,8 +325,8 @@ export const editMessage: RequestHandler = async (request, response) => {
     const message: MessageDocument = access.message
     if (message.sender.toString() !== request.auth!.userId) return fail(response, 403, 'You can only edit your own messages.')
     if (message.deletedAt) return fail(response, 409, 'Deleted messages cannot be edited.')
-    if (!content && message.attachments.length === 0) return fail(response, 400, 'Message content cannot be empty.')
-    message.content = content || undefined
+    if (!content) return fail(response, 400, 'Message content cannot be empty.')
+    message.content = content
     message.editedAt = new Date()
     await message.save()
     await message.populate('sender', 'name avatar')
@@ -441,7 +350,6 @@ export const deleteMessage: RequestHandler = async (request, response) => {
     if (message.deletedAt) return fail(response, 409, 'Message has already been deleted.')
     message.deletedAt = new Date()
     await message.save()
-    await cleanupDeletedMessageAttachments(message._id.toString())
     await message.populate('sender', 'name avatar')
     const safeMessage = publicMessage(message as unknown as MessageResponseSource) as RealtimeMessagePayload
     publishMessageDeleted({
